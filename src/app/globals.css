@@ -1,0 +1,185 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ── Design tokens ─────────────────────────────── */
+:root {
+  --background: #fbfbfa;
+  --foreground: #1b1b1f;
+  --card: #ffffff;
+  --sidebar: #f5f5f3;
+  --muted: #f0f0ee;
+  --muted-foreground: #6e6e76;
+  --subtle-foreground: #9a9aa2;
+  --border: #e6e6e3;
+  --border-strong: #d6d6d2;
+  --accent: #18181b;
+  --accent-hover: #2e2e33;
+  --accent-foreground: #fafafa;
+  --accent-soft: #ededeb;
+  --accent-soft-foreground: #18181b;
+  --danger: #dc3a3a;
+  --danger-soft: #fdecec;
+  --success: #1f9d55;
+  --success-soft: #e8f6ee;
+  --warning: #c27a0e;
+  --ring: rgba(24, 24, 27, 0.18);
+  --shadow: 0 1px 2px rgba(16, 16, 24, 0.04), 0 4px 16px rgba(16, 16, 24, 0.06);
+}
+
+.dark {
+  --background: #111113;
+  --foreground: #ececef;
+  --card: #18181b;
+  --sidebar: #141416;
+  --muted: #212125;
+  --muted-foreground: #a0a0aa;
+  --subtle-foreground: #6c6c75;
+  --border: #26262b;
+  --border-strong: #34343a;
+  --accent: #ededef;
+  --accent-hover: #ffffff;
+  --accent-foreground: #111113;
+  --accent-soft: #27272b;
+  --accent-soft-foreground: #ededef;
+  --danger: #f06363;
+  --danger-soft: #3a1a1c;
+  --success: #3ecf7f;
+  --success-soft: #16301f;
+  --warning: #f0b14a;
+  --ring: rgba(237, 237, 239, 0.22);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-sidebar: var(--sidebar);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-foreground: var(--accent-soft-foreground);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-ring: var(--ring);
+  --shadow-card: var(--shadow);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/* ── Base ──────────────────────────────────────── */
+html {
+  -webkit-text-size-adjust: 100%;
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+::before,
+::after {
+  border-color: var(--border);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Thin, quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Chat markdown */
+.prose-chat {
+  line-height: 1.65;
+}
+.prose-chat > * + * {
+  margin-top: 0.6em;
+}
+.prose-chat ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.prose-chat ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.prose-chat li + li {
+  margin-top: 0.25em;
+}
+.prose-chat strong {
+  font-weight: 600;
+}
+.prose-chat code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--muted);
+  padding: 0.1em 0.35em;
+  border-radius: 0.35rem;
+}
+.prose-chat a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-chat h1,
+.prose-chat h2,
+.prose-chat h3 {
+  font-weight: 600;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.caret::after {
+  content: "▍";
+  margin-left: 1px;
+  animation: blink 1s steps(1) infinite;
+  color: var(--accent);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-in {
+  animation: fade-up 180ms ease-out;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
