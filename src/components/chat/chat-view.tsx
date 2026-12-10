@@ -2,7 +2,22 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUp, CalendarCheck, CalendarPlus, Check, ListTodo, Loader2, Search, Sparkles, Sunrise, X } from "lucide-react";
+import {
+  ArrowUp,
+  CalendarCheck,
+  CalendarPlus,
+  Check,
+  FileText,
+  ListTodo,
+  Loader2,
+  Mic,
+  Paperclip,
+  Search,
+  Sparkles,
+  Square,
+  Sunrise,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { greeting } from "@/lib/dates";
 import { findModel } from "@/lib/ai/models";
@@ -12,7 +27,19 @@ import { undoAction } from "@/app/(app)/actions";
 import { useTaskEditor } from "@/components/tasks/task-editor";
 import { LogoMark } from "@/components/logo-mark";
 import { Button } from "@/components/ui/button";
+import { createClient } from "@/lib/supabase/client";
+import {
+  ACCEPT,
+  ATTACHMENT_BUCKET,
+  MAX_FILE_BYTES,
+  MAX_FILES,
+  fileType,
+  formatBytes,
+  kindOf,
+  type Attachment,
+} from "@/lib/attachments";
 import { ActionCard } from "./action-card";
+import { useDictation } from "./use-dictation";
 import { Markdown } from "./markdown";
 import { ModelPicker } from "./model-picker";
 
@@ -28,6 +55,9 @@ const SUGGESTIONS = [
   { icon: Sunrise, text: "Plan my day" },
   { icon: Sparkles, text: "Gym every Mon, Wed and Fri at 7am" },
 ];
+
+/** A file picked in the composer, not uploaded yet. */
+type PendingFile = { id: string; file: File; name: string; type: string; size: number; preview?: string };
 
 export type ChatViewProps = {
   conversationId: string | null;
@@ -53,6 +83,15 @@ export function ChatView(props: ChatViewProps) {
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [files, setFiles] = useState<PendingFile[]>([]);
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const dictation = useDictation({
+    getText: useCallback(() => draftRef.current, []),
+    setText: setDraft,
+    onError: setError,
+  });
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -128,21 +167,104 @@ export function ChatView(props: ChatViewProps) {
     }
   }, [router]);
 
+  function addFiles(list: File[]) {
+    if (!list.length) return;
+    const room = MAX_FILES - files.length;
+    const next: PendingFile[] = [];
+    for (const file of list) {
+      const type = fileType(file.name, file.type);
+      if (!kindOf(type)) {
+        setError(`"${file.name}" can't be attached. Use images, PDFs or text files.`);
+      } else if (file.size > MAX_FILE_BYTES) {
+        setError(`"${file.name}" is over ${formatBytes(MAX_FILE_BYTES)}.`);
+      } else if (next.length >= room) {
+        setError(`You can attach up to ${MAX_FILES} files at once.`);
+        break;
+      } else {
+        next.push({
+          id: crypto.randomUUID(),
+          file,
+          name: file.name || "pasted image",
+          type,
+          size: file.size,
+          preview: kindOf(type) === "image" ? URL.createObjectURL(file) : undefined,
+        });
+      }
+    }
+    if (next.length) setFiles((f) => [...f, ...next]);
+  }
+
+  function removeFile(id: string) {
+    setFiles((f) => {
+      const gone = f.find((x) => x.id === id);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
+      return f.filter((x) => x.id !== id);
+    });
+  }
+
+  /** Uploads the picked files to the user's private folder. */
+  async function upload(list: PendingFile[]): Promise<Attachment[]> {
+    if (!list.length) return [];
+    const sb = createClient();
+    const {
+      data: { user },
+    } = await sb.auth.getUser();
+    if (!user) throw new Error("You're signed out. Reload the page and sign in again.");
+    return Promise.all(
+      list.map(async (f) => {
+        const safe = f.name.replace(/[^\w.\- ]+/g, "_").slice(-120) || "file";
+        const path = `${user.id}/${crypto.randomUUID()}/${safe}`;
+        const { error } = await sb.storage.from(ATTACHMENT_BUCKET).upload(path, f.file, { contentType: f.type });
+        if (error) {
+          throw new Error(
+            /bucket not found/i.test(error.message)
+              ? "File storage isn't set up yet. Run supabase/migrations/002_attachments.sql in Supabase."
+              : `Couldn't upload "${f.name}": ${error.message}`,
+          );
+        }
+        return { path, name: f.name, type: f.type, size: f.size };
+      }),
+    );
+  }
+
   async function send(text: string) {
     const t = text.trim();
-    if (!t || busy) return;
+    const picked = files;
+    if ((!t && !picked.length) || busy) return;
+    dictation.stop();
     setError(null);
     setDraft("");
+    setFiles([]);
     setBusy(true);
     stickToBottom.current = true;
-    setMessages((m) => [...m, { id: "pending-user", role: "user", text: t, callIds: [] }]);
+    setMessages((m) => [
+      ...m,
+      {
+        id: "pending-user",
+        role: "user",
+        text: t,
+        callIds: [],
+        attachments: picked.map((f) => ({ path: f.id, name: f.name, type: f.type, size: f.size, url: f.preview })),
+      },
+    ]);
     try {
+      let attachments: Attachment[];
+      try {
+        attachments = await upload(picked);
+      } catch (e) {
+        // Put everything back so nothing typed or picked is lost.
+        setMessages((m) => m.filter((x) => x.id !== "pending-user"));
+        setDraft(t);
+        setFiles(picked);
+        throw e;
+      }
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           conversationId,
           text: t,
+          attachments,
           model,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
@@ -228,7 +350,7 @@ export function ChatView(props: ChatViewProps) {
             <div className="space-y-6">
               {messages.map((m) =>
                 m.role === "user" ? (
-                  <UserBubble key={m.id} text={m.text} />
+                  <UserBubble key={m.id} text={m.text} attachments={m.attachments} />
                 ) : (
                   <AssistantTurn
                     key={m.id}
@@ -297,6 +419,10 @@ export function ChatView(props: ChatViewProps) {
             available={props.available}
             onModel={setModel}
             hasPending={pendingIds.length > 0}
+            files={files}
+            onAddFiles={addFiles}
+            onRemoveFile={removeFile}
+            dictation={dictation}
           />
           <p className="mt-2 hidden text-center text-[11.5px] text-subtle-foreground md:block">
             Nothing is saved until you approve it. AI can make mistakes, so check the details.
@@ -317,12 +443,62 @@ function Avatar() {
   );
 }
 
-function UserBubble({ text }: { text: string }) {
+function UserBubble({ text, attachments = [] }: { text: string; attachments?: UIMessage["attachments"] }) {
+  const images = attachments.filter((a) => kindOf(a.type) === "image");
+  const others = attachments.filter((a) => kindOf(a.type) !== "image");
   return (
-    <div className="animate-in flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
-        {text}
+    <div className="animate-in flex flex-col items-end gap-1.5">
+      {images.length > 0 && (
+        <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {images.map((a) =>
+            a.url ? (
+              <a key={a.path} href={a.url} target="_blank" rel="noreferrer" title={a.name}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={a.url}
+                  alt={a.name}
+                  className="max-h-44 max-w-60 rounded-xl border border-border object-cover"
+                />
+              </a>
+            ) : (
+              <FileChip key={a.path} name={a.name} size={a.size} />
+            ),
+          )}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {others.map((a) => (
+            <FileChip key={a.path} name={a.name} size={a.size} />
+          ))}
+        </div>
+      )}
+      {text && (
+        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FileChip({ name, size, onRemove }: { name: string; size: number; onRemove?: () => void }) {
+  return (
+    <div className="flex h-11 max-w-60 items-center gap-2.5 rounded-xl border border-border bg-card pr-2 pl-2.5">
+      <FileText className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1 leading-tight">
+        <p className="truncate text-[13px] font-medium">{name}</p>
+        <p className="text-[11px] text-subtle-foreground">{formatBytes(size)}</p>
       </div>
+      {onRemove && (
+        <button
+          onClick={onRemove}
+          aria-label={`Remove ${name}`}
+          className="rounded-md p-0.5 text-subtle-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
     </div>
   );
 }
@@ -443,6 +619,10 @@ function Composer({
   available,
   onModel,
   hasPending,
+  files,
+  onAddFiles,
+  onRemoveFile,
+  dictation,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -452,9 +632,15 @@ function Composer({
   available: string[];
   onModel: (k: string) => void;
   hasPending: boolean;
+  files: PendingFile[];
+  onAddFiles: (files: File[]) => void;
+  onRemoveFile: (id: string) => void;
+  dictation: ReturnType<typeof useDictation>;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const canSend = value.trim().length > 0 && !busy;
+  const picker = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const canSend = (value.trim().length > 0 || files.length > 0) && !busy;
 
   useEffect(() => {
     // Focus on desktop only, so the phone keyboard doesn't pop up.
@@ -462,12 +648,57 @@ function Composer({
   }, []);
 
   return (
-    <div className="rounded-3xl border border-border bg-card shadow-card transition-colors focus-within:border-border-strong">
+    <div
+      className={cn(
+        "rounded-3xl border border-border bg-card shadow-card transition-colors focus-within:border-border-strong",
+        dragging && "border-accent",
+      )}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        onAddFiles(Array.from(e.dataTransfer.files));
+      }}
+    >
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-3 pt-3">
+          {files.map((f) =>
+            f.preview ? (
+              <div key={f.id} className="relative">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={f.preview} alt={f.name} className="size-11 rounded-xl border border-border object-cover" />
+                <button
+                  onClick={() => onRemoveFile(f.id)}
+                  aria-label={`Remove ${f.name}`}
+                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-foreground text-background shadow-sm"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ) : (
+              <FileChip key={f.id} name={f.name} size={f.size} onRemove={() => onRemoveFile(f.id)} />
+            ),
+          )}
+        </div>
+      )}
       <textarea
         ref={ref}
         value={value}
         rows={1}
         onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => {
+          const pasted = Array.from(e.clipboardData.files);
+          if (pasted.length) {
+            e.preventDefault();
+            onAddFiles(pasted);
+          }
+        }}
         onKeyDown={(e) => {
           const touch = window.matchMedia("(pointer: coarse)").matches;
           if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
@@ -475,11 +706,53 @@ function Composer({
             if (canSend) onSend();
           }
         }}
-        placeholder={hasPending ? "Reply, or approve the changes above…" : "What do you need to get done?"}
+        placeholder={
+          dictation.listening
+            ? "Listening…"
+            : hasPending
+              ? "Reply, or approve the changes above…"
+              : "What do you need to get done?"
+        }
         className="field-sizing-content block max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed placeholder:text-subtle-foreground focus:outline-none"
       />
-      <div className="flex items-center justify-between px-2 pb-2">
+      <div className="flex items-center gap-1 px-2 pb-2">
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          accept={ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            onAddFiles(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+        <button
+          onClick={() => picker.current?.click()}
+          aria-label="Attach files"
+          title="Attach images, PDFs or text files"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Paperclip className="size-4" />
+        </button>
         <ModelPicker value={model} available={available} onChange={onModel} />
+        <div className="flex-1" />
+        {dictation.supported && (
+          <button
+            onClick={dictation.listening ? dictation.stop : dictation.start}
+            aria-label={dictation.listening ? "Stop voice typing" : "Voice typing"}
+            aria-pressed={dictation.listening}
+            title={dictation.listening ? "Stop" : "Speak instead of typing"}
+            className={cn(
+              "flex size-9 items-center justify-center rounded-full transition-colors",
+              dictation.listening
+                ? "bg-danger-soft text-danger"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            {dictation.listening ? <Square className="size-3.5 animate-pulse fill-current" /> : <Mic className="size-[18px]" />}
+          </button>
+        )}
         <button
           onClick={onSend}
           disabled={!canSend}

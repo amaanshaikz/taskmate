@@ -50,8 +50,9 @@ export const MODELS: ModelOption[] = [
   },
 ];
 
-export const DEFAULT_MODEL = MODELS[0].key;
+/** Used for new chats and new accounts, and when a saved model no longer exists. */
+export const DEFAULT_MODEL = "anthropic:claude-haiku-5-5";
 
 export function findModel(key: string | null | undefined): ModelOption {
-  return MODELS.find((m) => m.key === key) ?? MODELS[0];
+  return MODELS.find((m) => m.key === key) ?? MODELS.find((m) => m.key === DEFAULT_MODEL) ?? MODELS[0];
 }

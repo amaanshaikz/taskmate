@@ -1,5 +1,6 @@
 // Provider-neutral chat types. Every AI provider adapter converts to and from
 // these, so the rest of the app never depends on one vendor's SDK.
+import { kindOf, type Attachment } from "@/lib/attachments";
 
 export type ToolCall = {
   id: string;
@@ -21,6 +22,8 @@ export type ChatEntry =
       text: string;
       /** Date, timezone and categories at the time of the message. */
       context?: string;
+      /** Files the user attached (images, PDFs, text files). */
+      attachments?: Attachment[];
     }
   | {
       role: "assistant";
@@ -63,6 +66,8 @@ export type RunTurnOptions = {
   system: string;
   history: ChatEntry[];
   tools: ToolSpec[];
+  /** Contents of attached files, base64, by storage path. Missing = couldn't load. */
+  files: Record<string, string>;
   /** Called with each new piece of text while the model is writing. */
   onText: (delta: string) => void;
   signal?: AbortSignal;
@@ -79,6 +84,27 @@ export interface ProviderAdapter {
 /** Helpers for adapters that receive history written by another provider. */
 export function userText(entry: Extract<ChatEntry, { role: "user" }>) {
   return entry.context ? `${entry.text}\n\n<context>\n${entry.context}\n</context>` : entry.text;
+}
+
+/**
+ * One attached file, ready for a provider: images and PDFs as base64 data,
+ * text files as plain text, and a note when the file couldn't be loaded.
+ */
+export type FilePart =
+  | { kind: "image" | "pdf"; name: string; mimeType: string; data: string }
+  | { kind: "text"; text: string };
+
+export function fileParts(entry: Extract<ChatEntry, { role: "user" }>, files: Record<string, string>): FilePart[] {
+  return (entry.attachments ?? []).map((a): FilePart => {
+    const data = files[a.path];
+    const kind = kindOf(a.type);
+    if (!data || !kind) return { kind: "text", text: `[Attached file "${a.name}" could not be loaded]` };
+    if (kind === "text") {
+      const body = Buffer.from(data, "base64").toString("utf8");
+      return { kind: "text", text: `<file name="${a.name}">\n${body}\n</file>` };
+    }
+    return { kind, name: a.name, mimeType: a.type, data };
+  });
 }
 
 export function toolCallsAsText(calls: ToolCall[]) {

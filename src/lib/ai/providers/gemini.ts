@@ -1,6 +1,7 @@
 import "server-only";
 import { ApiError, GoogleGenAI, type Content, type Part } from "@google/genai";
 import {
+  fileParts,
   toolCallsAsText,
   toolResultsAsText,
   userText,
@@ -18,11 +19,15 @@ function getClient() {
   return client;
 }
 
-function toContents(history: ChatEntry[]): Content[] {
+function toContents(history: ChatEntry[], files: Record<string, string>): Content[] {
   const out: Content[] = [];
   for (const e of history) {
     if (e.role === "user") {
-      out.push({ role: "user", parts: [{ text: userText(e) }] });
+      const parts: Part[] = fileParts(e, files).map((f) =>
+        f.kind === "text" ? { text: f.text } : { inlineData: { mimeType: f.mimeType, data: f.data } },
+      );
+      parts.push({ text: userText(e) });
+      out.push({ role: "user", parts });
     } else if (e.role === "assistant") {
       const sameProvider = e.provider === "gemini" && e.raw && typeof e.raw === "object";
       if (sameProvider && (e.stop === "end" || e.stop === "tool_calls")) {
@@ -72,11 +77,11 @@ export const geminiAdapter: ProviderAdapter = {
     return Boolean(process.env.GEMINI_API_KEY);
   },
 
-  async runTurn({ model, system, history, tools, onText, signal }): Promise<TurnResult> {
+  async runTurn({ model, system, history, tools, files, onText, signal }): Promise<TurnResult> {
     try {
       const response = await getClient().models.generateContent({
         model,
-        contents: toContents(history),
+        contents: toContents(history, files),
         config: {
           systemInstruction: system,
           abortSignal: signal,

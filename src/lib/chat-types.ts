@@ -1,5 +1,6 @@
 // Shapes shared by the chat API (server) and the chat UI (client).
 import type { ActionRow } from "@/lib/types";
+import type { Attachment } from "@/lib/attachments";
 
 export type UIMessage = {
   id: string;
@@ -9,6 +10,8 @@ export type UIMessage = {
   /** Tool call ids, in order, so action cards render under the right message. */
   callIds: string[];
   notice?: string;
+  /** User messages only. `url` is a short-lived link for showing images. */
+  attachments?: (Attachment & { url?: string })[];
 };
 
 export type ChatEvent =

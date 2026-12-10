@@ -6,6 +6,7 @@ import { toUIMessage } from "@/lib/ai/agent";
 import type { ChatEntry } from "@/lib/ai/types";
 import type { UIMessage } from "@/lib/chat-types";
 import type { ActionRow } from "@/lib/types";
+import { ATTACHMENT_BUCKET, kindOf } from "@/lib/attachments";
 import { ChatView } from "@/components/chat/chat-view";
 
 // Needs the signed-in user, so navigations may wait on that check.
@@ -32,6 +33,18 @@ export default async function ChatPage({ params }: PageProps<"/chat/[id]">) {
   const messages = (rows ?? [])
     .map((r) => toUIMessage(r.id, r.content as ChatEntry))
     .filter((m): m is UIMessage => m !== null);
+
+  // Short-lived links so attached images can be shown in the chat.
+  const imagePaths = messages.flatMap((m) =>
+    (m.attachments ?? []).filter((a) => kindOf(a.type) === "image").map((a) => a.path),
+  );
+  if (imagePaths.length) {
+    const { data: signed } = await supabase.storage.from(ATTACHMENT_BUCKET).createSignedUrls(imagePaths, 60 * 60);
+    const urls = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
+    for (const m of messages) {
+      m.attachments = m.attachments?.map((a) => ({ ...a, url: urls.get(a.path) ?? undefined }));
+    }
+  }
 
   return (
     <ChatView

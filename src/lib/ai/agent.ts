@@ -2,6 +2,7 @@ import "server-only";
 import type { Supabase } from "@/lib/supabase/server";
 import type { ChatEvent, UIMessage } from "@/lib/chat-types";
 import type { ActionRow } from "@/lib/types";
+import { ATTACHMENT_BUCKET } from "@/lib/attachments";
 import { resolveModel } from "./registry";
 import { READ_TOOLS, TOOL_SPECS, buildPreview, runReadTool, runWriteTool, validateInput } from "./tools";
 import type { ChatEntry, ToolResult } from "./types";
@@ -33,6 +34,7 @@ Act or discuss — decide this first for every message:
 - To change, complete or delete an existing task, call list_tasks first to get its id, unless you already have the id from this conversation.
 - If something that matters is ambiguous (which task, which day), ask one short question instead of guessing. Otherwise use sensible defaults: "by Friday" means Friday 17:00; "morning" 09:00; "afternoon" 14:00; "evening" 18:00; a date without a time is an all-day task.
 - Put the extra details the user gives into notes, and steps or checklists into subtasks. Pick the category that fits from the user's categories; only invent a new one when the user names one.
+- The user may attach files: screenshots (a timetable, a chat, a whiteboard), PDFs (a syllabus, an exam schedule) or text files. Read them carefully and use the dates, times and items in them. The act-or-discuss rule still applies: "add everything from this" means act; "what do you make of this?" means discuss. Messages may be typed by voice, so forgive odd wording.
 - Times: always write ISO 8601 with the user's UTC offset. The <context> block in the latest user message has the current date, time and timezone.
 
 Style: warm, brief and easy to scan. Use short bullet lists when listing several tasks, with the due time. No headings for short answers.`;
@@ -59,8 +61,23 @@ export async function loadHistory(sb: Supabase, conversationId: string): Promise
   return (data ?? []).map((r) => r.content as ChatEntry);
 }
 
+/** Downloads attached files not loaded yet into `files` (base64, by path). */
+async function loadFiles(sb: Supabase, history: ChatEntry[], files: Record<string, string>) {
+  const paths = history.flatMap((e) => (e.role === "user" ? (e.attachments ?? []).map((a) => a.path) : []));
+  await Promise.all(
+    paths
+      .filter((p) => !(p in files))
+      .map(async (p) => {
+        const { data } = await sb.storage.from(ATTACHMENT_BUCKET).download(p);
+        files[p] = data ? Buffer.from(await data.arrayBuffer()).toString("base64") : "";
+      }),
+  );
+}
+
 export function toUIMessage(id: string, entry: ChatEntry, notice?: string): UIMessage | null {
-  if (entry.role === "user") return { id, role: "user", text: entry.text, callIds: [] };
+  if (entry.role === "user") {
+    return { id, role: "user", text: entry.text, callIds: [], attachments: entry.attachments };
+  }
   if (entry.role === "assistant") {
     return {
       id,
@@ -153,8 +170,10 @@ export async function runAgent(ctx: AgentContext) {
     throw new Error(`${option.providerLabel} isn't set up yet. Add its API key to .env.local and restart.`);
   }
 
+  const files: Record<string, string> = {};
   for (let step = 0; step < MAX_STEPS; step++) {
     const history = await loadHistory(sb, conversationId);
+    await loadFiles(sb, history, files);
 
     emit({ type: "assistant_start" });
     const turn = await adapter.runTurn({
@@ -162,6 +181,7 @@ export async function runAgent(ctx: AgentContext) {
       system: SYSTEM_PROMPT,
       history,
       tools: TOOL_SPECS,
+      files,
       onText: (delta) => emit({ type: "text", delta }),
       signal: ctx.signal,
     });

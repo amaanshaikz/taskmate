@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import * as data from "@/lib/data";
 import { findModel } from "@/lib/ai/models";
+import { ATTACHMENT_BUCKET, type Attachment } from "@/lib/attachments";
 import { CATEGORY_COLORS, PRIORITIES, REPEATS, STATUSES } from "@/lib/types";
 
 // Server actions used by the pages for manual edits (actor = "user").
@@ -124,6 +125,10 @@ export async function updateSettingsAction(input: {
 export async function deleteConversationAction(id: string): Promise<ActionResult> {
   const { client } = await sb();
   return attempt(async () => {
+    // Remove the chat's attached files too.
+    const { data: rows } = await client.from("messages").select("content").eq("conversation_id", id).eq("role", "user");
+    const paths = (rows ?? []).flatMap((r) => ((r.content as { attachments?: Attachment[] }).attachments ?? []).map((a) => a.path));
+    if (paths.length) await client.storage.from(ATTACHMENT_BUCKET).remove(paths);
     const { error } = await client.from("conversations").delete().eq("id", id);
     if (error) throw new Error(error.message);
   });

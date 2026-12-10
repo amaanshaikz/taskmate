@@ -1,6 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  fileParts,
   toolCallsAsText,
   toolResultsAsText,
   userText,
@@ -22,11 +23,39 @@ function getClient() {
   return client;
 }
 
-function toMessages(history: ChatEntry[]): Anthropic.Beta.BetaMessageParam[] {
+function userContent(
+  e: Extract<ChatEntry, { role: "user" }>,
+  files: Record<string, string>,
+): string | Anthropic.Beta.BetaContentBlockParam[] {
+  if (!e.attachments?.length) return userText(e);
+  const blocks: Anthropic.Beta.BetaContentBlockParam[] = fileParts(e, files).map((f) => {
+    if (f.kind === "text") return { type: "text", text: f.text };
+    if (f.kind === "pdf") {
+      return {
+        type: "document",
+        title: f.name,
+        source: { type: "base64", media_type: "application/pdf", data: f.data },
+      };
+    }
+    return {
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: f.mimeType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
+        data: f.data,
+      },
+    };
+  });
+  // Files first, then the question, as Claude reads best that way.
+  blocks.push({ type: "text", text: userText(e) });
+  return blocks;
+}
+
+function toMessages(history: ChatEntry[], files: Record<string, string>): Anthropic.Beta.BetaMessageParam[] {
   const out: Anthropic.Beta.BetaMessageParam[] = [];
   for (const e of history) {
     if (e.role === "user") {
-      out.push({ role: "user", content: userText(e) });
+      out.push({ role: "user", content: userContent(e, files) });
     } else if (e.role === "assistant") {
       const sameProvider = e.provider === "anthropic" && Array.isArray(e.raw);
       const cleanStop = e.stop === "end" || e.stop === "tool_calls";
@@ -93,7 +122,7 @@ export const anthropicAdapter: ProviderAdapter = {
     return Boolean(process.env.ANTHROPIC_API_KEY);
   },
 
-  async runTurn({ model, system, history, tools, onText, signal }): Promise<TurnResult> {
+  async runTurn({ model, system, history, tools, files, onText, signal }): Promise<TurnResult> {
     const withFallback = FALLBACK_MODELS.has(model);
     try {
       const stream = getClient().beta.messages.stream(
@@ -109,7 +138,7 @@ export const anthropicAdapter: ProviderAdapter = {
             input_schema: t.parameters as Anthropic.Beta.BetaTool.InputSchema,
             eager_input_streaming: true,
           })),
-          messages: toMessages(history),
+          messages: toMessages(history, files),
           ...(withFallback
             ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
             : {}),

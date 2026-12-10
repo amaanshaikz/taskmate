@@ -6,12 +6,24 @@ import { findModel } from "@/lib/ai/models";
 import { eventStream } from "@/lib/ai/stream";
 import { isValidTimeZone, nowLabel } from "@/lib/format";
 import type { ChatEntry } from "@/lib/ai/types";
+import { MAX_FILE_BYTES, MAX_FILES, kindOf } from "@/lib/attachments";
 
 export const maxDuration = 120;
 
 const Body = z.object({
   conversationId: z.string().uuid().nullable().optional(),
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().max(8000),
+  attachments: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(500),
+        name: z.string().min(1).max(255),
+        type: z.string().refine((t) => kindOf(t) !== null, "Unsupported file type"),
+        size: z.number().int().min(0).max(MAX_FILE_BYTES),
+      }),
+    )
+    .max(MAX_FILES)
+    .default([]),
   model: z.string(),
   timezone: z.string().optional(),
 });
@@ -25,7 +37,13 @@ export async function POST(req: Request) {
 
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Bad request" }, { status: 400 });
-  const { text, timezone } = parsed.data;
+  const { timezone, attachments } = parsed.data;
+  // Files must be in the user's own folder (storage rules enforce this too).
+  if (attachments.some((a) => !a.path.startsWith(`${user.id}/`))) {
+    return Response.json({ error: "Bad attachment" }, { status: 400 });
+  }
+  if (!parsed.data.text && !attachments.length) return Response.json({ error: "Empty message" }, { status: 400 });
+  const text = parsed.data.text;
   const modelKey = findModel(parsed.data.model).key;
 
   const { data: profile } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
@@ -44,7 +62,8 @@ export async function POST(req: Request) {
       // Sending a new message while changes wait = those changes are declined.
       await rejectPending(sb, conversationId, emit);
     } else {
-      const title = text.length > 60 ? text.slice(0, 57).trimEnd() + "…" : text;
+      const label = text || attachments.map((a) => a.name).join(", ");
+      const title = label.length > 60 ? label.slice(0, 57).trimEnd() + "…" : label;
       const { data, error } = await sb
         .from("conversations")
         .insert({ title, model: modelKey })
@@ -59,6 +78,7 @@ export async function POST(req: Request) {
     const entry: ChatEntry = {
       role: "user",
       text,
+      ...(attachments.length ? { attachments } : {}),
       context: `Now: ${nowLabel(tz)}\nCategories: ${categories.map((c) => c.name).join(", ") || "none yet"}`,
     };
     const { data: saved, error } = await sb
