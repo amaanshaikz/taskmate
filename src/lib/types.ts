@@ -72,6 +72,11 @@ export type Profile = {
   timezone: string;
   default_model: string;
   auto_approve: boolean;
+  digest_enabled?: boolean;
+  /** "08:00:00" */
+  digest_time?: string;
+  /** Minutes before a task to remind; null = off. */
+  remind_before_min?: number | null;
 };
 
 /** A line in an approval card: "Due: Fri 5pm" or "Due: Thu → Fri". */

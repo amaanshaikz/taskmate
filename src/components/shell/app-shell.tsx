@@ -7,6 +7,7 @@ import { Dialog } from "radix-ui";
 import { CalendarDays, CheckSquare, Menu, MessageSquare, SquarePen, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TaskEditorProvider } from "@/components/tasks/task-editor";
+import { NotifySync } from "@/components/notify/notify-sync";
 import { Sidebar, type SidebarProps } from "./sidebar";
 
 const TABS = [
@@ -31,6 +32,7 @@ export function AppShell({ children, ...sidebar }: SidebarProps & { children: Re
 
   return (
     <TaskEditorProvider categories={sidebar.categories}>
+      <NotifySync />
       <div className="flex h-dvh overflow-hidden">
         {/* Desktop sidebar */}
         <aside className="hidden w-[272px] shrink-0 border-r border-border bg-sidebar md:flex">

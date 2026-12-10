@@ -52,8 +52,19 @@ Use **Share → Add to Home Screen** to install it like an app.
 ## Hosting
 
 It's a standard Next.js app, so it runs on any Node host (Vercel, Netlify, Railway,
-Render, Fly, a VPS with `npm run build && npm start`). Set the same four environment
+Render, Fly, a VPS with `npm run build && npm start`). Set the same environment
 variables there, and add your hosted URL to Supabase's **Site URL / Redirect URLs**.
+
+## Notifications (reminders + morning summary)
+
+1. Run `supabase/migrations/004_notifications.sql` in the Supabase SQL editor.
+2. Set these environment variables (see `.env.example`): `NEXT_PUBLIC_VAPID_PUBLIC_KEY`,
+   `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`.
+   The service role key is used only by `/api/cron/notify`; never give it a `NEXT_PUBLIC_` prefix.
+3. After deploying, turn on the `pg_cron` and `pg_net` extensions in Supabase and run
+   `supabase/notifications-schedule.sql` with your app's address and `CRON_SECRET`.
+4. In the app: **Settings → Notifications → Turn on**, on each device.
+   On iPhone, add Taskmate to the Home Screen first and turn it on from there.
 
 ## How the AI works
 

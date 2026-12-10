@@ -17,17 +17,22 @@ import {
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
+import { NotificationsSection, type DeviceRow } from "./notifications";
 
 export function SettingsView({
   email,
   profile,
   categories,
   available,
+  devices,
+  pushReady,
 }: {
   email: string;
   profile: Profile;
   categories: Category[];
   available: string[];
+  devices: DeviceRow[];
+  pushReady: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -98,6 +103,10 @@ export function SettingsView({
               <Switch.Thumb className="block size-6 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-[22px]" />
             </Switch.Root>
           </Row>
+        </Section>
+
+        <Section title="Notifications" id="notifications">
+          <NotificationsSection profile={profile} devices={devices} serverReady={pushReady} Row={Row} />
         </Section>
 
         <Categories categories={categories} />
