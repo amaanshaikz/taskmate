@@ -183,3 +183,90 @@ body {
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* ── Plan boards (React Flow canvas) ───────────── */
+.tm-board .react-flow {
+  --xy-background-color: var(--background);
+  --xy-background-pattern-color: var(--border-strong);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-handle-background-color: var(--card);
+  --xy-handle-border-color: var(--accent);
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+  --xy-selection-border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  --xy-resize-background-color: var(--accent);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--muted) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border-strong);
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--muted-foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: var(--shadow);
+  --xy-attribution-background-color: transparent;
+  font-family: var(--font-sans);
+}
+.tm-board .react-flow__controls,
+.tm-board .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.tm-board .react-flow__attribution {
+  opacity: 0.45;
+}
+
+/* Connection points: hidden until you hover an item or are drawing an arrow. */
+.tm-board .tm-handle {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.tm-board .react-flow__node:hover .tm-handle,
+.tm-board .react-flow__node.selected .tm-handle,
+.tm-board .react-flow.tm-connecting .tm-handle,
+.tm-board .react-flow__handle.connectingto,
+.tm-board .react-flow__handle.connectingfrom {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .tm-board .tm-handle {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* Resize handles in the app's accent. */
+.tm-board .tm-resize-handle {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  background: var(--card);
+}
+.tm-board .tm-resize-line {
+  border-color: transparent;
+}
+
+/* Text and task cards grow with their content. */
+.tm-board .react-flow__node-text,
+.tm-board .react-flow__node-task {
+  height: auto !important;
+}
+
+/* A frame only catches clicks on its title (and resize handles), so the
+   canvas inside it still works for selecting and double-clicking. */
+.tm-board .react-flow__node-frame {
+  pointer-events: none !important;
+}
+.tm-board .react-flow__node-frame .tm-frame-title,
+.tm-board .react-flow__node-frame .react-flow__resize-control {
+  pointer-events: all;
+}
+.tm-board .react-flow__node-frame.selected {
+  pointer-events: none !important;
+}

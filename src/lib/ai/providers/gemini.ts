@@ -58,10 +58,10 @@ function toContents(history: ChatEntry[], files: Record<string, string>): Conten
 function friendlyError(err: unknown): Error {
   if (err instanceof ApiError) {
     if (err.status === 400 && /api key/i.test(err.message)) {
-      return new Error("Your Gemini API key was rejected. Check GEMINI_API_KEY in .env.local.");
+      return new Error("Your Gemini API key was rejected. Check GEMINI_API_KEY in .env (or .env.local), or in Vercel for the live site.");
     }
     if (err.status === 401 || err.status === 403) {
-      return new Error("Your Gemini API key was rejected. Check GEMINI_API_KEY in .env.local.");
+      return new Error("Your Gemini API key was rejected. Check GEMINI_API_KEY in .env (or .env.local), or in Vercel for the live site.");
     }
     if (err.status === 404) return new Error("This Gemini model isn't available to your key.");
     if (err.status === 429) return new Error("Gemini is rate limited right now. Try again in a moment.");

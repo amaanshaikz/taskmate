@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Plus,
   Settings,
+  Shapes,
   SquarePen,
   Sun,
   Trash2,
@@ -187,7 +188,7 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
         )}
 
         {/* Pages */}
-        <SectionLabel>Plan</SectionLabel>
+        <SectionLabel>Workspace</SectionLabel>
         <div className="space-y-px">
           <NavItem
             href="/today"
@@ -211,6 +212,13 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
             icon={CalendarDays}
             label="Calendar"
             active={pathname === "/calendar"}
+            onNavigate={onNavigate}
+          />
+          <NavItem
+            href="/plan"
+            icon={Shapes}
+            label="Plan"
+            active={pathname === "/plan" || pathname.startsWith("/plan/")}
             onNavigate={onNavigate}
           />
         </div>

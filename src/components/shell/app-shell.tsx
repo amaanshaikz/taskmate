@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Dialog } from "radix-ui";
-import { CalendarDays, CheckSquare, Menu, MessageSquare, SquarePen, Sun } from "lucide-react";
+import { CalendarDays, CheckSquare, Menu, MessageSquare, Shapes, SquarePen, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TaskEditorProvider } from "@/components/tasks/task-editor";
 import { NotifySync } from "@/components/notify/notify-sync";
@@ -15,6 +15,7 @@ const TABS = [
   { href: "/today", label: "Today", icon: Sun, match: (p: string) => p === "/today" },
   { href: "/tasks", label: "Tasks", icon: CheckSquare, match: (p: string) => p === "/tasks" },
   { href: "/calendar", label: "Calendar", icon: CalendarDays, match: (p: string) => p === "/calendar" },
+  { href: "/plan", label: "Plan", icon: Shapes, match: (p: string) => p === "/plan" || p.startsWith("/plan/") },
 ];
 
 function pageTitle(path: string) {
@@ -22,6 +23,7 @@ function pageTitle(path: string) {
   if (path === "/today") return "Today";
   if (path === "/tasks") return "Tasks";
   if (path === "/calendar") return "Calendar";
+  if (path === "/plan" || path.startsWith("/plan/")) return "Plan";
   if (path === "/settings") return "Settings";
   return "Taskmate";
 }
@@ -65,7 +67,7 @@ export function AppShell({ children, ...sidebar }: SidebarProps & { children: Re
 
           {/* Mobile tab bar */}
           <nav className="pb-safe shrink-0 border-t border-border bg-background/95 backdrop-blur md:hidden">
-            <div className="grid grid-cols-4">
+            <div className="grid grid-cols-5">
               {TABS.map(({ href, label, icon: Icon, match }) => {
                 const active = match(pathname);
                 return (

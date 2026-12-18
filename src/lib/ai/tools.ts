@@ -24,6 +24,10 @@ import {
   type Task,
 } from "@/lib/types";
 import type { ToolSpec } from "./types";
+import { listBoards, loadBoardOutline } from "./boards";
+import { DRAW_KINDS, drawOnBoard, previewDrawing, type DrawInput } from "./draw";
+import { BOARD_COLOR_KEYS } from "@/lib/board";
+import { logDrawing } from "@/lib/board-store";
 
 // The actions the AI can take. Defined once; every provider gets the same list.
 // Read tools run right away. Write tools become approval cards first.
@@ -69,6 +73,10 @@ const schemas = {
     category: z.string().optional().describe("Category name to filter by"),
   }),
   list_categories: z.object({}),
+  list_boards: z.object({}),
+  read_board: z.object({
+    board: z.string().min(1).max(200).describe("The board's id, or its title (or part of it)"),
+  }),
   create_task: z.object({
     title: z.string().min(1).max(300).describe("Short, clear task title"),
     notes: z.string().max(5000).optional().describe("Extra details the user gave"),
@@ -105,6 +113,47 @@ const schemas = {
     done: z.boolean().optional().describe("false to reopen a completed task. Default true."),
   }),
   delete_task: z.object({ task_id: z.string() }),
+  draw_on_board: z.object({
+    board: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("Board to draw on: its id (from the <board> context or list_boards) or its title. Leave out to make a new board."),
+    new_board_title: z.string().min(1).max(80).optional().describe("Title for a new board, when board is left out"),
+    title: z.string().min(1).max(80).describe("Name of the frame the drawing goes in, e.g. 'Signup flow' or 'Launch ideas'"),
+    direction: z
+      .enum(["right", "down"])
+      .optional()
+      .describe("right (default): processes, timelines, pipelines. down: trees, hierarchies, long decision flows."),
+    items: z
+      .array(
+        z.object({
+          key: z.string().min(1).max(40).describe("A short id you choose (a, b, c…), used by links"),
+          kind: z
+            .enum(DRAW_KINDS)
+            .optional()
+            .describe(
+              "note (default) = sticky note for ideas; box = a step; rounded = start/end; decision = a yes/no question (diamond); circle = a milestone; text = a heading or label; task = a card showing an existing task",
+            ),
+          text: z.string().max(200).optional().describe("2–8 words is best. Not used for task cards."),
+          color: z.enum(BOARD_COLOR_KEYS).optional().describe("Only when it means something (e.g. red for risks)"),
+          task_id: z.string().optional().describe("Task cards only: the task's id from list_tasks"),
+        }),
+      )
+      .min(1)
+      .max(60),
+    links: z
+      .array(
+        z.object({
+          from: z.string().describe("key of the item the arrow starts at"),
+          to: z.string().describe("key of the item it points to"),
+          label: z.string().max(40).optional().describe("e.g. Yes / No after a decision"),
+          dashed: z.boolean().optional().describe("For optional or 'maybe' paths"),
+        }),
+      )
+      .max(120)
+      .optional(),
+  }),
   create_category: z.object({
     name: z.string().min(1).max(40),
     color: z.enum(Object.keys(CATEGORY_COLORS) as [string, ...string[]]).optional(),
@@ -117,15 +166,20 @@ const descriptions: Record<ToolName, string> = {
   list_tasks:
     "Look up the user's tasks with their ids. Use before changing an existing task, or to answer questions about plans and deadlines.",
   list_categories: "List the user's categories.",
+  list_boards: "List the user's Plan boards (whiteboards) with their ids and titles.",
+  read_board:
+    "Read one of the user's Plan boards as an outline: frames, sticky notes, boxes, decisions, text, task cards, and the arrows between them.",
   create_task: "Create a new task. The user sees an approval card before it is saved.",
   update_task:
     "Change an existing task (title, notes, due date, priority, status, category, repeat, subtasks). The user approves first.",
   complete_task: "Mark a task done (or reopen it). The user approves first.",
   delete_task: "Delete a task and its subtasks. The user approves first. Prefer complete_task for finished work.",
   create_category: "Create a new category. The user approves first.",
+  draw_on_board:
+    "Draw on one of the user's Plan boards (or a new one): sticky notes, steps, decisions and task cards, joined by arrows. You give the content and the arrows; the app lays it out neatly in a new frame beside what's already there, and never moves or changes existing items. The user sees a preview and approves first.",
 };
 
-export const READ_TOOLS = new Set<string>(["list_tasks", "list_categories"]);
+export const READ_TOOLS = new Set<string>(["list_tasks", "list_categories", "list_boards", "read_board"]);
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const s = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -160,6 +214,18 @@ export async function runReadTool(
   input: Record<string, unknown>,
   tz: string,
 ): Promise<string> {
+  if (name === "list_boards") {
+    const boards = await listBoards(sb);
+    return JSON.stringify({
+      boards: boards.map((b) => ({ id: b.id, title: b.title, items: b.items, edited: formatDue(b.updated_at, tz) })),
+    });
+  }
+  if (name === "read_board") {
+    const ref = (input as z.infer<typeof schemas.read_board>).board;
+    const board = await loadBoardOutline(sb, ref, tz);
+    if (!board) return JSON.stringify({ error: `No board matching "${ref}". Use list_boards to see them.` });
+    return board.text;
+  }
   if (name === "list_categories") {
     const cats = await getCategories(sb);
     return JSON.stringify(cats.map((c) => ({ id: c.id, name: c.name, color: c.color })));
@@ -319,6 +385,8 @@ export async function buildPreview(
       if (count) lines.push({ label: "Subtasks", to: `${count} will also be deleted` });
       return { verb: "Delete task", title: task.title, lines, danger: true };
     }
+    case "draw_on_board":
+      return previewDrawing(sb, input as DrawInput);
     case "create_category": {
       const a = input as z.infer<typeof schemas.create_category>;
       return {
@@ -344,6 +412,7 @@ export type WriteOutcome = {
   ok: boolean;
   message: string;
   task_id?: string;
+  board_id?: string;
   activityId?: string;
 };
 
@@ -399,6 +468,16 @@ export async function runWriteTool(
       const a = input as z.infer<typeof schemas.delete_task>;
       const { data, activityId } = await deleteTask(sb, a.task_id, "ai");
       return { ok: true, message: `Deleted "${data.title}".`, activityId };
+    }
+    case "draw_on_board": {
+      const out = await drawOnBoard(sb, input as DrawInput);
+      const activityId = await logDrawing(sb, out.record);
+      return {
+        ok: true,
+        message: `Drew "${out.frameTitle}" on the board "${out.boardTitle}" (board id ${out.boardId}).`,
+        board_id: out.boardId,
+        activityId,
+      };
     }
     case "create_category": {
       const a = input as z.infer<typeof schemas.create_category>;

@@ -81,11 +81,21 @@ export type Profile = {
 
 /** A line in an approval card: "Due: Fri 5pm" or "Due: Thu → Fri". */
 export type PreviewLine = { label: string; from?: string | null; to?: string | null };
+/** A small picture of what the AI will draw on a board: boxes [x, y, w, h, kind, color] and arrow lines. */
+export type DrawingPreview = {
+  w: number;
+  h: number;
+  boxes: [number, number, number, number, string, string | null][];
+  lines: [number, number, number, number][];
+};
+
 export type ActionPreview = {
   verb: string; // "Create task", "Delete task", ...
   title: string; // the task or category name
   lines: PreviewLine[];
   danger?: boolean;
+  /** draw_on_board only. */
+  drawing?: DrawingPreview;
 };
 
 export type ActionStatus = "pending" | "approved" | "rejected" | "auto" | "failed" | "undone";
@@ -98,7 +108,7 @@ export type ActionRow = {
   input: Record<string, unknown>;
   preview: ActionPreview | null;
   status: ActionStatus;
-  result: { ok: boolean; message: string; task_id?: string } | null;
+  result: { ok: boolean; message: string; task_id?: string; board_id?: string } | null;
   activity_id: string | null;
 };
 

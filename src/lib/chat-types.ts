@@ -1,6 +1,7 @@
 // Shapes shared by the chat API (server) and the chat UI (client).
 import type { ActionRow } from "@/lib/types";
 import type { Attachment } from "@/lib/attachments";
+import type { BoardRef } from "@/lib/ai/types";
 
 export type UIMessage = {
   id: string;
@@ -12,6 +13,8 @@ export type UIMessage = {
   notice?: string;
   /** User messages only. `url` is a short-lived link for showing images. */
   attachments?: (Attachment & { url?: string })[];
+  /** User messages only: a Plan board sent along. */
+  board?: BoardRef;
 };
 
 export type ChatEvent =

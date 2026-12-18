@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUp,
@@ -13,6 +14,7 @@ import {
   Mic,
   Paperclip,
   Search,
+  Shapes,
   Sparkles,
   Square,
   Sunrise,
@@ -66,7 +68,13 @@ export type ChatViewProps = {
   modelKey: string;
   available: string[];
   initialPrompt?: string;
+  /** A Plan board to send with the first message (opened from the board page). */
+  initialBoard?: PendingBoard;
+  /** Send `initialPrompt` right away ("Turn into tasks" on a board). */
+  autoSend?: boolean;
 };
+
+type PendingBoard = { id: string; title: string; items?: string[]; /** Items selected, not counting frames. */ count?: number };
 
 export function ChatView(props: ChatViewProps) {
   const router = useRouter();
@@ -84,6 +92,7 @@ export function ChatView(props: ChatViewProps) {
   const [deciding, setDeciding] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
+  const [board, setBoard] = useState<PendingBoard | null>(props.initialBoard ?? null);
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -96,6 +105,7 @@ export function ChatView(props: ChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const needsRefresh = useRef(false);
+  const failed = useRef(false);
 
   // ── Streaming ────────────────────────────────
   const handle = useCallback((e: ChatEvent) => {
@@ -128,6 +138,7 @@ export function ChatView(props: ChatViewProps) {
         needsRefresh.current = true;
         break;
       case "error":
+        failed.current = true;
         setStreaming(null);
         setError(e.message);
         break;
@@ -161,6 +172,12 @@ export function ChatView(props: ChatViewProps) {
   const finish = useCallback(() => {
     setBusy(false);
     setStreaming(null);
+    // A refresh right after a new chat starts swaps in the saved chat's page, which
+    // would wipe the error message. Keep the error on screen; the next send refreshes.
+    if (failed.current) {
+      failed.current = false;
+      return;
+    }
     if (needsRefresh.current) {
       needsRefresh.current = false;
       router.refresh();
@@ -230,11 +247,13 @@ export function ChatView(props: ChatViewProps) {
   async function send(text: string) {
     const t = text.trim();
     const picked = files;
+    const pickedBoard = board;
     if ((!t && !picked.length) || busy) return;
     dictation.stop();
     setError(null);
     setDraft("");
     setFiles([]);
+    setBoard(null);
     setBusy(true);
     stickToBottom.current = true;
     setMessages((m) => [
@@ -245,6 +264,14 @@ export function ChatView(props: ChatViewProps) {
         text: t,
         callIds: [],
         attachments: picked.map((f) => ({ path: f.id, name: f.name, type: f.type, size: f.size, url: f.preview })),
+        board: pickedBoard
+          ? {
+              id: pickedBoard.id,
+              title: pickedBoard.title,
+              count: pickedBoard.count ?? pickedBoard.items?.length ?? 0,
+              selected: !!pickedBoard.items?.length,
+            }
+          : undefined,
       },
     ]);
     try {
@@ -256,6 +283,7 @@ export function ChatView(props: ChatViewProps) {
         setMessages((m) => m.filter((x) => x.id !== "pending-user"));
         setDraft(t);
         setFiles(picked);
+        setBoard(pickedBoard);
         throw e;
       }
       const res = await fetch("/api/chat", {
@@ -265,17 +293,24 @@ export function ChatView(props: ChatViewProps) {
           conversationId,
           text: t,
           attachments,
+          board: pickedBoard ? { id: pickedBoard.id, items: pickedBoard.items } : undefined,
           model,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       });
       await consume(res);
     } catch (e) {
+      failed.current = true;
       setError(e instanceof Error ? e.message : "Couldn't reach the server");
     } finally {
       finish();
     }
   }
+
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
 
   async function decide(ids: string[], decision: "approve" | "reject") {
     if (!ids.length) return;
@@ -291,6 +326,7 @@ export function ChatView(props: ChatViewProps) {
       });
       await consume(res);
     } catch (e) {
+      failed.current = true;
       setError(e instanceof Error ? e.message : "Couldn't reach the server");
     } finally {
       setDeciding(new Set());
@@ -308,6 +344,19 @@ export function ChatView(props: ChatViewProps) {
       setError(res.error);
     }
   }
+
+  // "Turn into tasks" on a board opens the chat and sends right away (once).
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (!props.autoSend || autoSent.current) return;
+    const t = setTimeout(() => {
+      autoSent.current = true;
+      // Drop ?send=1 so a reload doesn't send it again.
+      window.history.replaceState(null, "", "/chat");
+      void sendRef.current(props.initialPrompt ?? "");
+    }, 0);
+    return () => clearTimeout(t);
+  }, [props.autoSend, props.initialPrompt]);
 
   // ── Derived ──────────────────────────────────
   const byMessage = useMemo(() => {
@@ -350,7 +399,7 @@ export function ChatView(props: ChatViewProps) {
             <div className="space-y-6">
               {messages.map((m) =>
                 m.role === "user" ? (
-                  <UserBubble key={m.id} text={m.text} attachments={m.attachments} />
+                  <UserBubble key={m.id} text={m.text} attachments={m.attachments} board={m.board} />
                 ) : (
                   <AssistantTurn
                     key={m.id}
@@ -420,6 +469,8 @@ export function ChatView(props: ChatViewProps) {
             onModel={setModel}
             hasPending={pendingIds.length > 0}
             files={files}
+            board={board}
+            onRemoveBoard={() => setBoard(null)}
             onAddFiles={addFiles}
             onRemoveFile={removeFile}
             dictation={dictation}
@@ -443,11 +494,26 @@ function Avatar() {
   );
 }
 
-function UserBubble({ text, attachments = [] }: { text: string; attachments?: UIMessage["attachments"] }) {
+function UserBubble({
+  text,
+  attachments = [],
+  board,
+}: {
+  text: string;
+  attachments?: UIMessage["attachments"];
+  board?: UIMessage["board"];
+}) {
   const images = attachments.filter((a) => kindOf(a.type) === "image");
   const others = attachments.filter((a) => kindOf(a.type) !== "image");
   return (
     <div className="animate-in flex flex-col items-end gap-1.5">
+      {board && (
+        <BoardChip
+          id={board.id}
+          title={board.title}
+          detail={board.selected ? `${board.count} selected ${board.count === 1 ? "item" : "items"}` : "Whole board"}
+        />
+      )}
       {images.length > 0 && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
           {images.map((a) =>
@@ -477,6 +543,43 @@ function UserBubble({ text, attachments = [] }: { text: string; attachments?: UI
         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
           {text}
         </div>
+      )}
+    </div>
+  );
+}
+
+const isRead = (tool: string) => tool.startsWith("list_") || tool.startsWith("read_");
+
+/** "Checked your tasks", "Read your board", "Checked your tasks and boards"… */
+function readLabel(tools: string[]) {
+  if (tools.includes("read_board")) {
+    return tools.includes("list_tasks") ? "Read your board and checked your tasks" : "Read your board";
+  }
+  const parts = [
+    tools.includes("list_tasks") && "tasks",
+    tools.includes("list_boards") && "boards",
+    tools.includes("list_categories") && "categories",
+  ].filter(Boolean);
+  return parts.length ? `Checked your ${parts.join(" and ")}` : "Checked your planner";
+}
+
+/** A Plan board sent with a message; links back to the board. */
+function BoardChip({ id, title, detail, onRemove }: { id: string; title: string; detail: string; onRemove?: () => void }) {
+  return (
+    <div className="flex h-11 max-w-72 items-center gap-2.5 rounded-xl border border-border bg-card pr-2 pl-2.5">
+      <Shapes className="size-4 shrink-0 text-muted-foreground" />
+      <Link href={`/plan/${id}`} className="min-w-0 flex-1 leading-tight" title="Open the board">
+        <p className="truncate text-[13px] font-medium">{title}</p>
+        <p className="text-[11px] text-subtle-foreground">{detail}</p>
+      </Link>
+      {onRemove && (
+        <button
+          onClick={onRemove}
+          aria-label="Don't send the board"
+          className="rounded-md p-0.5 text-subtle-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
       )}
     </div>
   );
@@ -523,7 +626,7 @@ function AssistantTurn({
   const hasPlan = PLAN_MARK.test(message.text);
   const text = message.text.replace(PLAN_MARK, "");
   const reads = actions.filter((a) => a.status === "auto");
-  const writes = actions.filter((a) => a.status !== "auto" && !(a.status === "failed" && !a.preview && a.tool.startsWith("list_")));
+  const writes = actions.filter((a) => a.status !== "auto" && !(a.status === "failed" && !a.preview && isRead(a.tool)));
   if (!text && !writes.length && !reads.length && !message.notice) return null;
 
   return (
@@ -533,7 +636,7 @@ function AssistantTurn({
         {reads.length > 0 && (
           <p className="flex items-center gap-1.5 pt-1 text-[12.5px] text-subtle-foreground">
             <Search className="size-3.5" />
-            {reads.some((r) => r.tool === "list_tasks") ? "Checked your tasks" : "Checked your categories"}
+            {readLabel(reads.map((r) => r.tool))}
           </p>
         )}
         {text && <Markdown text={text} className="pt-0.5" />}
@@ -620,6 +723,8 @@ function Composer({
   onModel,
   hasPending,
   files,
+  board,
+  onRemoveBoard,
   onAddFiles,
   onRemoveFile,
   dictation,
@@ -633,6 +738,8 @@ function Composer({
   onModel: (k: string) => void;
   hasPending: boolean;
   files: PendingFile[];
+  board: PendingBoard | null;
+  onRemoveBoard: () => void;
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (id: string) => void;
   dictation: ReturnType<typeof useDictation>;
@@ -666,8 +773,20 @@ function Composer({
         onAddFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      {files.length > 0 && (
+      {(files.length > 0 || board) && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
+          {board && (
+            <BoardChip
+              id={board.id}
+              title={board.title}
+              detail={
+                board.items?.length
+                  ? `${board.count ?? board.items.length} selected ${(board.count ?? board.items.length) === 1 ? "item" : "items"}`
+                  : "Whole board"
+              }
+              onRemove={onRemoveBoard}
+            />
+          )}
           {files.map((f) =>
             f.preview ? (
               <div key={f.id} className="relative">
@@ -711,7 +830,9 @@ function Composer({
             ? "Listening…"
             : hasPending
               ? "Reply, or approve the changes above…"
-              : "What do you need to get done?"
+              : board
+                ? "Ask about this board…"
+                : "What do you need to get done?"
         }
         className="field-sizing-content block max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed placeholder:text-subtle-foreground focus:outline-none"
       />

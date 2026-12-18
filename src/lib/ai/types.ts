@@ -24,6 +24,8 @@ export type ChatEntry =
       context?: string;
       /** Files the user attached (images, PDFs, text files). */
       attachments?: Attachment[];
+      /** A Plan board sent with the message (its outline is in `context`). */
+      board?: BoardRef;
     }
   | {
       role: "assistant";
@@ -82,6 +84,9 @@ export interface ProviderAdapter {
 }
 
 /** Helpers for adapters that receive history written by another provider. */
+/** A board attached to a chat message: the whole board, or the items selected on it. */
+export type BoardRef = { id: string; title: string; count: number; selected: boolean };
+
 export function userText(entry: Extract<ChatEntry, { role: "user" }>) {
   return entry.context ? `${entry.text}\n\n<context>\n${entry.context}\n</context>` : entry.text;
 }

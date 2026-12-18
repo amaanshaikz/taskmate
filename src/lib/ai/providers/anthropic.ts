@@ -98,7 +98,7 @@ function mapStop(reason: string | null, hasTools: boolean): TurnStop {
 
 function friendlyError(err: unknown): Error {
   if (err instanceof Anthropic.AuthenticationError) {
-    return new Error("Your Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env.local.");
+    return new Error("Your Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env (or .env.local), or in Vercel for the live site.");
   }
   if (err instanceof Anthropic.PermissionDeniedError) {
     return new Error("Your Anthropic account can't use this model.");

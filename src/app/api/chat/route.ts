@@ -7,6 +7,7 @@ import { eventStream } from "@/lib/ai/stream";
 import { isValidTimeZone, nowLabel } from "@/lib/format";
 import type { ChatEntry } from "@/lib/ai/types";
 import { MAX_FILE_BYTES, MAX_FILES, kindOf } from "@/lib/attachments";
+import { loadBoardOutline } from "@/lib/ai/boards";
 
 export const maxDuration = 120;
 
@@ -26,6 +27,10 @@ const Body = z.object({
     .default([]),
   model: z.string(),
   timezone: z.string().optional(),
+  /** A Plan board sent along: the whole board, or just the listed items. */
+  board: z
+    .object({ id: z.uuid(), items: z.array(z.string().min(1).max(64)).max(500).optional() })
+    .optional(),
 });
 
 export async function POST(req: Request) {
@@ -51,6 +56,14 @@ export async function POST(req: Request) {
   if (profile && profile.timezone !== tz) {
     await sb.from("profiles").update({ timezone: tz }).eq("id", user.id);
   }
+
+  // A board sent along is outlined now, so the model sees it as it was when asked.
+  let board: Awaited<ReturnType<typeof loadBoardOutline>> = null;
+  if (parsed.data.board) {
+    board = await loadBoardOutline(sb, parsed.data.board.id, tz, parsed.data.board.items);
+    if (!board) return Response.json({ error: "That board no longer exists" }, { status: 404 });
+  }
+  const selected = !!parsed.data.board?.items?.length;
 
   // The model call is not tied to the request, so a reply still gets saved if
   // the page is closed mid-answer.
@@ -79,7 +92,12 @@ export async function POST(req: Request) {
       role: "user",
       text,
       ...(attachments.length ? { attachments } : {}),
-      context: `Now: ${nowLabel(tz)}\nCategories: ${categories.map((c) => c.name).join(", ") || "none yet"}`,
+      ...(board ? { board: { id: board.id, title: board.title, count: board.count, selected } } : {}),
+      context:
+        `Now: ${nowLabel(tz)}\nCategories: ${categories.map((c) => c.name).join(", ") || "none yet"}` +
+        (board
+          ? `\n<board id="${board.id}" scope="${selected ? "items the user selected" : "whole board"}">\n${board.text}\n</board>`
+          : ""),
     };
     const { data: saved, error } = await sb
       .from("messages")

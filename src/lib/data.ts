@@ -2,6 +2,7 @@ import "server-only";
 import { addDays, addMonths, addWeeks } from "date-fns";
 import type { Supabase } from "@/lib/supabase/server";
 import type { Category, Priority, Repeat, Status, Task } from "@/lib/types";
+import { undoDrawing, type DrawingRecord } from "@/lib/board-store";
 
 // Every change to tasks and categories goes through this file, whether it
 // comes from a page (actor "user") or from an approved AI action (actor "ai").
@@ -389,7 +390,10 @@ export async function undoActivity(sb: Supabase, activityId: string) {
   const before = entry.before as Record<string, unknown> | null;
   const after = entry.after as Record<string, unknown> | null;
 
-  if (entry.entity === "task") {
+  if (entry.entity === "board") {
+    // An AI drawing: take back what it added (and the board, if it made one).
+    await undoDrawing(sb, after as unknown as DrawingRecord);
+  } else if (entry.entity === "task") {
     switch (entry.action) {
       case "create": {
         const { error: e } = await sb.from("tasks").delete().eq("id", entry.entity_id);

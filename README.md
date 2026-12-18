@@ -66,6 +66,31 @@ variables there, and add your hosted URL to Supabase's **Site URL / Redirect URL
 4. In the app: **Settings → Notifications → Turn on**, on each device.
    On iPhone, add Taskmate to the Home Screen first and turn it on from there.
 
+## Plan boards (whiteboard)
+
+Run `supabase/migrations/005_boards.sql` once in the Supabase SQL editor. Then **Plan** in the
+sidebar holds your boards: sticky notes, boxes, diamonds, circles, text, frames, arrows with
+labels, and task cards that show your real tasks. Boards save automatically; a device that
+falls behind never overwrites newer changes (you choose "Load latest" or "Keep mine").
+
+Shortcuts: `S` sticky · `R` box · `U` rounded box · `D` diamond · `O` circle · `T` text ·
+`F` frame · `K` task card · double-click empty space for a sticky · `Enter` edit ·
+`⌘Z` / `⇧⌘Z` undo / redo · `⇧T` tidy up · `⌘D` duplicate · `⌘C` / `⌘V` copy / paste (pasting a list makes one
+sticky per line) · `Delete` remove · Space-drag or two-finger scroll to pan, pinch to zoom.
+
+The assistant can read your boards too. **Ask AI** (top of a board) opens a chat with the board
+attached, and **Turn into tasks** (shown when items are selected) asks it to make tasks from the
+selected notes, following the arrows for order. As always, every task comes as an Approve / Reject
+card first. You can also just ask in any chat, e.g. "what's left on my Launch board?".
+
+It can draw too: "draw my signup flow on this board", "brainstorm launch ideas on a new board".
+It only decides *what* goes on the board; Taskmate lays it out neatly in a new frame beside your
+existing items (it never moves or edits them). You see a preview on the approval card first.
+For **Undo** on drawings, also run `supabase/migrations/006_board_activity.sql` once.
+
+**Tidy up** (`⇧T`, or the wand in the selection bar) straightens a messy selection; select a frame
+to tidy everything inside it.
+
 ## How the AI works
 
 ```

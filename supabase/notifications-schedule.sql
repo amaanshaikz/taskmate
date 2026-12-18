@@ -8,8 +8,8 @@
 --
 -- The address and secret are kept in Supabase Vault (encrypted), not in the job text.
 
-select vault.create_secret('taskmate-lime.vercel.app', 'taskmate_app_url');
-select vault.create_secret('de94cd50a66f47a541c575ca0241a7cfbc9ca0b642989946b5a9489dd254251f', 'taskmate_cron_secret');
+select vault.create_secret('YOUR-APP-URL', 'taskmate_app_url');
+select vault.create_secret('YOUR-CRON-SECRET', 'taskmate_cron_secret');
 
 select cron.schedule(
   'taskmate-notify',

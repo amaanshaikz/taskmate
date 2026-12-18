@@ -9,14 +9,17 @@ import {
   Loader2,
   Pencil,
   Plus,
+  Shapes,
   Tag,
   Trash2,
   TriangleAlert,
   Undo2,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
-import type { ActionRow } from "@/lib/types";
+import type { ActionRow, DrawingPreview } from "@/lib/types";
+import { BOARD_COLORS, type BoardColor } from "@/lib/board";
 import { Button } from "@/components/ui/button";
 
 const ICONS: Record<string, React.ElementType> = {
@@ -25,6 +28,7 @@ const ICONS: Record<string, React.ElementType> = {
   complete_task: CheckCircle2,
   delete_task: Trash2,
   create_category: Tag,
+  draw_on_board: Shapes,
 };
 
 export function ActionCard({
@@ -106,6 +110,8 @@ export function ActionCard({
             </dl>
           )}
 
+          {p.drawing && <DrawingThumb drawing={p.drawing} />}
+
           {failed && action.result?.message && (
             <p className="mt-2.5 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12.5px] text-danger">{action.result.message}</p>
           )}
@@ -129,8 +135,16 @@ export function ActionCard({
         </div>
       )}
 
-      {approved && (action.result?.task_id || action.activity_id) && (
+      {approved && (action.result?.task_id || action.result?.board_id || action.activity_id) && (
         <div className="flex items-center justify-end gap-1 border-t border-border px-3 py-1.5">
+          {action.result?.board_id && (
+            <Link
+              href={`/plan/${action.result.board_id}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted [&_svg]:size-4"
+            >
+              <ExternalLink /> Open board
+            </Link>
+          )}
           {action.result?.task_id && action.tool !== "delete_task" && (
             <Button variant="ghost" size="sm" onClick={() => onOpen(action.result!.task_id!)}>
               <ExternalLink /> Open
@@ -163,5 +177,51 @@ function StatusPill({ status }: { status: ActionRow["status"] }) {
       {Icon && <Icon className="size-3" />}
       {s.label}
     </span>
+  );
+}
+
+/** The drawing the AI proposes, in miniature: shapes and arrows inside its frame. */
+function DrawingThumb({ drawing }: { drawing: DrawingPreview }) {
+  return (
+    <div className="mt-3 overflow-hidden rounded-xl border border-dashed border-border-strong bg-background p-2">
+      <svg
+        viewBox={`0 0 ${drawing.w} ${drawing.h}`}
+        preserveAspectRatio="xMidYMid meet"
+        className="max-h-48 w-full"
+        role="img"
+        aria-label="Preview of the drawing"
+      >
+        <defs>
+          <marker id="tm-thumb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 0 L10 5 L0 10 z" fill="var(--subtle-foreground)" />
+          </marker>
+        </defs>
+        {drawing.lines.map(([x1, y1, x2, y2], i) => (
+          <line
+            key={i}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            stroke="var(--subtle-foreground)"
+            strokeWidth={3}
+            markerEnd="url(#tm-thumb-arrow)"
+          />
+        ))}
+        {drawing.boxes.map(([x, y, w, h, kind, color], i) => {
+          const hex = color ? BOARD_COLORS[color as BoardColor]?.hex : kind === "sticky" ? BOARD_COLORS.yellow.hex : null;
+          const fill = hex ?? "var(--muted)";
+          const common = { fill, fillOpacity: hex ? 0.55 : 1, stroke: "var(--border-strong)", strokeWidth: 2 };
+          if (kind === "diamond") {
+            return <polygon key={i} points={`${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`} {...common} />;
+          }
+          if (kind === "circle") return <ellipse key={i} cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} {...common} />;
+          if (kind === "text") {
+            return <rect key={i} x={x} y={y + h / 2 - 8} width={w * 0.8} height={16} rx={8} fill="var(--subtle-foreground)" fillOpacity={0.35} />;
+          }
+          return <rect key={i} x={x} y={y} width={w} height={h} rx={kind === "rounded" ? 28 : 8} {...common} />;
+        })}
+      </svg>
+    </div>
   );
 }

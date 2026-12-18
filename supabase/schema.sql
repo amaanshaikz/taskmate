@@ -102,7 +102,7 @@ create table public.activity_log (
   user_id    uuid not null default auth.uid() references auth.users on delete cascade,
   actor      text not null check (actor in ('ai','user')),
   action     text not null,
-  entity     text not null check (entity in ('task','category')),
+  entity     text not null check (entity in ('task','category','board')),
   entity_id  uuid not null,
   before     jsonb,
   after      jsonb,
@@ -302,3 +302,32 @@ revoke execute on function public.claim_due_reminders() from public, anon, authe
 revoke execute on function public.claim_due_digests() from public, anon, authenticated;
 grant execute on function public.claim_due_reminders() to service_role;
 grant execute on function public.claim_due_digests() to service_role;
+
+-- ── Plan boards (migration 005) ─────────────────
+
+create table if not exists public.boards (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users on delete cascade,
+  title      text not null default 'Untitled board' check (char_length(title) between 1 and 80),
+  -- The board's items and arrows, in Taskmate's own simple format (see src/lib/board.ts).
+  nodes      jsonb not null default '[]'::jsonb check (jsonb_typeof(nodes) = 'array'),
+  edges      jsonb not null default '[]'::jsonb check (jsonb_typeof(edges) = 'array'),
+  -- Goes up by one on every save, so a stale device can't overwrite newer changes.
+  version    integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  -- Keeps one board from growing without limit (about 2 MB of content).
+  constraint boards_size check (pg_column_size(nodes) + pg_column_size(edges) < 2000000)
+);
+create index if not exists boards_user_idx on public.boards (user_id, updated_at desc);
+
+alter table public.boards enable row level security;
+drop policy if exists "own boards" on public.boards;
+create policy "own boards" on public.boards
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop trigger if exists boards_touch on public.boards;
+create trigger boards_touch before update on public.boards
+  for each row execute function public.touch_updated_at();

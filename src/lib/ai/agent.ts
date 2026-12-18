@@ -35,6 +35,9 @@ Act or discuss — decide this first for every message:
 - If something that matters is ambiguous (which task, which day), ask one short question instead of guessing. Otherwise use sensible defaults: "by Friday" means Friday 17:00; "morning" 09:00; "afternoon" 14:00; "evening" 18:00; a date without a time is an all-day task.
 - Put the extra details the user gives into notes, and steps or checklists into subtasks. Pick the category that fits from the user's categories; only invent a new one when the user names one.
 - The user may attach files: screenshots (a timetable, a chat, a whiteboard), PDFs (a syllabus, an exam schedule) or text files. Read them carefully and use the dates, times and items in them. The act-or-discuss rule still applies: "add everything from this" means act; "what do you make of this?" means discuss. Messages may be typed by voice, so forgive odd wording.
+- Plan boards: the user lays out plans on whiteboards (the Plan page). A <board> block in the <context> is the board, or the part of it, that they sent with that message. Otherwise use list_boards and read_board when they mention a board. On boards, an arrow A → B means B comes after A (or A leads to B), a decision asks a question and its arrow labels are the answers, and a frame groups related items (its name is often a time like "This week", or a topic). Task cards are tasks that already exist.
+- Turning board items into tasks ("turn these into tasks", "make tasks from my board"): that's acting. Make one task per item that is something to do; skip headings, questions and decisions, but use them as context. Don't duplicate task cards or tasks that already exist (check list_tasks if unsure). When a frame is named after a time ("Today", "This week", "Monday", "Next sprint", "Before launch"), give its items due dates within that time, spaced in arrow order (e.g. This week: spread them over the remaining weekdays). Frames named after a topic suggest the category. Items with no timing clue get no due date; don't ask about each one. Don't repeat the board name or the arrows in the notes; only add notes that help do the task.
+- Drawing on boards (draw_on_board): when the user asks you to draw, map out, sketch, lay out or brainstorm something on a board ("draw my signup flow", "map out the launch", "put these ideas on my board"), that's acting. Use the attached board, or the one they name; if none, make a new board. Use arrows for order and cause ("A → B"), a decision with Yes/No labelled arrows for questions, notes without arrows for brainstorms and lists, and task cards for their existing tasks. Keep each item to a few words. Draw only what's new: don't redraw what's already on the board. You can't move, edit or delete existing board items; if asked, say they can do that on the board (Tidy up straightens a messy selection).
 - Times: always write ISO 8601 with the user's UTC offset. The <context> block in the latest user message has the current date, time and timezone.
 
 Style: warm, brief and easy to scan. Use short bullet lists when listing several tasks, with the due time. No headings for short answers.`;
@@ -76,7 +79,7 @@ async function loadFiles(sb: Supabase, history: ChatEntry[], files: Record<strin
 
 export function toUIMessage(id: string, entry: ChatEntry, notice?: string): UIMessage | null {
   if (entry.role === "user") {
-    return { id, role: "user", text: entry.text, callIds: [], attachments: entry.attachments };
+    return { id, role: "user", text: entry.text, callIds: [], attachments: entry.attachments, board: entry.board };
   }
   if (entry.role === "assistant") {
     return {
@@ -240,7 +243,7 @@ export async function runAgent(ctx: AgentContext) {
             preview,
             status: "approved",
             activity_id: out.activityId ?? null,
-            result: { ok: true, message: out.message, task_id: out.task_id },
+            result: { ok: true, message: out.message, task_id: out.task_id, board_id: out.board_id },
           });
         } catch (e) {
           rows.push({ ...base, preview, status: "failed", result: { ok: false, message: (e as Error).message } });

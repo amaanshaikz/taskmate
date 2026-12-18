@@ -78,7 +78,7 @@ export async function POST(req: Request) {
           update = {
             status: "approved",
             activity_id: out.activityId ?? null,
-            result: { ok: true, message: out.message, task_id: out.task_id },
+            result: { ok: true, message: out.message, task_id: out.task_id, board_id: out.board_id },
           };
         } catch (e) {
           update = { status: "failed", result: { ok: false, message: (e as Error).message } };
