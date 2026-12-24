@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Loader2, Plus, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Category, Task } from "@/lib/types";
 import { createTaskAction } from "@/app/(app)/actions";
+import { AskAI, useAssistant } from "@/components/chat/assistant";
 import { TaskRow } from "./task-row";
 import { useTaskEditor } from "./task-editor";
 
@@ -147,6 +147,7 @@ export function EmptyState({
   body: string;
   prompt?: string;
 }) {
+  const { ask } = useAssistant();
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
       <div className="flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
@@ -155,13 +156,13 @@ export function EmptyState({
       <h3 className="mt-4 text-[16px] font-semibold">{title}</h3>
       <p className="mt-1 max-w-xs text-[14px] leading-relaxed text-muted-foreground">{body}</p>
       {prompt && (
-        <Link
-          href={`/chat?q=${encodeURIComponent(prompt)}`}
+        <button
+          onClick={() => ask(prompt)}
           className="mt-5 inline-flex h-9 items-center gap-2 rounded-xl bg-accent-soft px-4 text-[13.5px] font-medium text-accent-soft-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         >
           <Sparkles className="size-4" />
           {prompt}
-        </Link>
+        </button>
       )}
     </div>
   );
@@ -187,7 +188,10 @@ export function PageHeader({
         </h1>
         {subtitle && <p className="mt-1 text-[14px] text-muted-foreground">{subtitle}</p>}
       </div>
-      {action}
+      <div className="flex shrink-0 items-center gap-2">
+        <AskAI title="Open the assistant beside this page" className="h-10 rounded-xl px-3" labelClass="max-sm:hidden" />
+        {action}
+      </div>
     </div>
   );
 }

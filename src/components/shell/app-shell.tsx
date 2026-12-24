@@ -4,9 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Dialog } from "radix-ui";
-import { CalendarDays, CheckSquare, Menu, MessageSquare, Shapes, SquarePen, Sun } from "lucide-react";
+import { CalendarDays, CheckSquare, Menu, MessageSquare, NotebookPen, Shapes, SquarePen, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TaskEditorProvider } from "@/components/tasks/task-editor";
+import { AssistantLayout, AssistantProvider, useAssistant } from "@/components/chat/assistant";
 import { NotifySync } from "@/components/notify/notify-sync";
 import { Sidebar, type SidebarProps } from "./sidebar";
 
@@ -16,6 +17,7 @@ const TABS = [
   { href: "/tasks", label: "Tasks", icon: CheckSquare, match: (p: string) => p === "/tasks" },
   { href: "/calendar", label: "Calendar", icon: CalendarDays, match: (p: string) => p === "/calendar" },
   { href: "/plan", label: "Plan", icon: Shapes, match: (p: string) => p === "/plan" || p.startsWith("/plan/") },
+  { href: "/notes", label: "Notes", icon: NotebookPen, match: (p: string) => p === "/notes" || p.startsWith("/notes/") },
 ];
 
 function pageTitle(path: string) {
@@ -24,16 +26,30 @@ function pageTitle(path: string) {
   if (path === "/tasks") return "Tasks";
   if (path === "/calendar") return "Calendar";
   if (path === "/plan" || path.startsWith("/plan/")) return "Plan";
+  if (path === "/notes" || path.startsWith("/notes/")) return "Notes";
   if (path === "/settings") return "Settings";
   return "Taskmate";
 }
 
-export function AppShell({ children, ...sidebar }: SidebarProps & { children: React.ReactNode }) {
+type Props = SidebarProps & { children: React.ReactNode };
+
+export function AppShell({ modelKey, available, ...props }: Props & { modelKey: string; available: string[] }) {
+  return (
+    <TaskEditorProvider categories={props.categories}>
+      <AssistantProvider modelKey={modelKey} available={available}>
+        <Shell {...props} />
+      </AssistantProvider>
+    </TaskEditorProvider>
+  );
+}
+
+function Shell({ children, ...sidebar }: Props) {
   const pathname = usePathname();
+  const { chatId, newChat } = useAssistant();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
-    <TaskEditorProvider categories={sidebar.categories}>
+    <>
       <NotifySync />
       <div className="flex h-dvh overflow-hidden">
         {/* Desktop sidebar */}
@@ -56,6 +72,7 @@ export function AppShell({ children, ...sidebar }: SidebarProps & { children: Re
             <span className="flex-1 text-center text-[15px] font-semibold">{pageTitle(pathname)}</span>
             <Link
               href="/chat"
+              onClick={newChat}
               aria-label="New chat"
               className="flex size-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted"
             >
@@ -63,17 +80,18 @@ export function AppShell({ children, ...sidebar }: SidebarProps & { children: Re
             </Link>
           </header>
 
-          <main className="relative min-h-0 flex-1">{children}</main>
+          <AssistantLayout>{children}</AssistantLayout>
 
           {/* Mobile tab bar */}
           <nav className="pb-safe shrink-0 border-t border-border bg-background/95 backdrop-blur md:hidden">
-            <div className="grid grid-cols-5">
+            <div className="grid grid-cols-6">
               {TABS.map(({ href, label, icon: Icon, match }) => {
                 const active = match(pathname);
                 return (
                   <Link
                     key={href}
-                    href={href}
+                    // The assistant's tab goes back to the chat you're in.
+                    href={href === "/chat" && chatId ? `/chat/${chatId}` : href}
                     className={cn(
                       "flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-subtle-foreground",
                       active && "text-accent",
@@ -104,6 +122,6 @@ export function AppShell({ children, ...sidebar }: SidebarProps & { children: Re
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </TaskEditorProvider>
+    </>
   );
 }

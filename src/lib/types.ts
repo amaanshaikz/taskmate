@@ -1,3 +1,5 @@
+import type { DiffLine } from "@/lib/note";
+
 // Database row shapes shared by server and client code.
 
 export const PRIORITIES = ["none", "low", "medium", "high"] as const;
@@ -94,8 +96,14 @@ export type ActionPreview = {
   title: string; // the task or category name
   lines: PreviewLine[];
   danger?: boolean;
-  /** draw_on_board only. */
+  /** Boards: how the drawing, or the changed board, will look. */
   drawing?: DrawingPreview;
+  /** Notes: what the note loses and gains. Boards: what happens to each item. */
+  diff?: DiffLine[];
+  /** Changes to a board: which one was shown. */
+  board?: { id: string };
+  /** Changes to a note: which one was shown, and its version then. */
+  note?: { id: string; version: number; /** edit_board: whose picture in the note changes too. */ diagram?: string };
 };
 
 export type ActionStatus = "pending" | "approved" | "rejected" | "auto" | "failed" | "undone";
@@ -108,7 +116,7 @@ export type ActionRow = {
   input: Record<string, unknown>;
   preview: ActionPreview | null;
   status: ActionStatus;
-  result: { ok: boolean; message: string; task_id?: string; board_id?: string } | null;
+  result: { ok: boolean; message: string; task_id?: string; board_id?: string; note_id?: string } | null;
   activity_id: string | null;
 };
 

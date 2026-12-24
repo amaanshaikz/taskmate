@@ -1,5 +1,7 @@
 import "server-only";
 import type { Supabase } from "@/lib/supabase/server";
+import { undoEdit, type EditRecord } from "@/lib/board-edit";
+import type { Diagram } from "@/lib/note";
 import { MAX_EDGES, MAX_NODES, parseStored, sanitize, type StoredEdge, type StoredNode } from "@/lib/board";
 
 // Server-side reads and writes of whole boards, used by the AI. Every write is
@@ -25,23 +27,26 @@ export async function loadBoard(sb: Supabase, id: string): Promise<LoadedBoard |
 /**
  * Applies `change` to the latest copy of the board and saves it. If someone saved
  * in between, it reloads and tries again (a few times) rather than overwriting.
+ * @param loaded a copy just loaded, to save loading it again
  */
 export async function changeBoard(
   sb: Supabase,
   id: string,
-  change: (board: LoadedBoard) => { nodes: StoredNode[]; edges: StoredEdge[] },
+  change: (board: LoadedBoard) => { nodes: StoredNode[]; edges: StoredEdge[]; title?: string },
+  loaded?: LoadedBoard,
 ): Promise<LoadedBoard> {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const board = await loadBoard(sb, id);
-    if (!board) throw new Error("That board no longer exists.");
+    const board = (attempt === 0 && loaded) || (await loadBoard(sb, id));
+    if (!board) throw new Error("That board was deleted.");
     const changed = change(board);
     const next = sanitize(changed.nodes, changed.edges);
     if (next.nodes.length > MAX_NODES || next.edges.length > MAX_EDGES) {
       throw new Error("That board is full. Start a new board for this.");
     }
+    const title = changed.title?.slice(0, 80) || board.title;
     const { data, error } = await sb
       .from("boards")
-      .update({ nodes: next.nodes, edges: next.edges, version: board.version + 1 })
+      .update({ nodes: next.nodes, edges: next.edges, title, version: board.version + 1 })
       .eq("id", id)
       .eq("version", board.version)
       .select("version")
@@ -50,7 +55,7 @@ export async function changeBoard(
       if (error.message.includes("boards_size")) throw new Error("That board is too big to add more to.");
       throw new Error(error.message);
     }
-    if (data) return { ...board, ...next, version: data.version };
+    if (data) return { ...board, ...next, title, version: data.version };
   }
   throw new Error("The board kept changing while saving. Try again in a moment.");
 }
@@ -92,6 +97,41 @@ export async function undoDrawing(sb: Supabase, rec: DrawingRecord) {
     nodes: b.nodes.filter((n) => !remove.has(n.id)),
     edges: b.edges.filter((e) => !removeEdges.has(e.id) && !remove.has(e.from) && !remove.has(e.to)),
   }));
+}
+
+/** What an AI edit did to a board, and to its picture in a note, kept in the activity log for undo. */
+export type EditBoardRecord = {
+  /** Null when the board was deleted, so only the picture was changed. */
+  board_id: string | null;
+  edit?: EditRecord;
+  title?: { before: string; after: string };
+  picture?: { note_id: string; before: Diagram; after: Diagram };
+};
+
+/** Undo for an AI edit. Anything changed since then stays as it is now. */
+export async function undoBoardEdit(sb: Supabase, rec: EditBoardRecord) {
+  if (!rec.board_id || !rec.edit) return;
+  const { edit, title } = rec;
+  await changeBoard(sb, rec.board_id, (b) => ({
+    ...undoEdit(b, edit),
+    title: title && b.title === title.after ? title.before : undefined,
+  }));
+}
+
+export async function logBoardEdit(sb: Supabase, rec: EditBoardRecord): Promise<string | undefined> {
+  const { data, error } = await sb
+    .from("activity_log")
+    .insert({
+      actor: "ai",
+      action: "edit",
+      entity: "board",
+      entity_id: rec.board_id ?? rec.picture!.note_id,
+      before: null,
+      after: rec,
+    })
+    .select("id")
+    .single();
+  return error ? undefined : (data.id as string);
 }
 
 /**

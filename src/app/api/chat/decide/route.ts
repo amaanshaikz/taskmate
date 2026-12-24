@@ -32,7 +32,6 @@ export async function POST(req: Request) {
 
   return eventStream(async (emit) => {
     const touched = new Map<string, string>(); // message_id → conversation_id
-    let changed = false;
 
     for (const { id, decision } of parsed.data.decisions) {
       const now = new Date().toISOString();
@@ -73,12 +72,12 @@ export async function POST(req: Request) {
         update = { status: "failed", result: { ok: false, message: valid.error } };
       } else {
         try {
-          const out = await runWriteTool(sb, claimed.tool, valid.data, tz);
-          changed = true;
+          const out = await runWriteTool(sb, claimed.tool, valid.data, tz, claimed.preview);
+          emit({ type: "tasks_changed" }); // open pages show it right away
           update = {
             status: "approved",
             activity_id: out.activityId ?? null,
-            result: { ok: true, message: out.message, task_id: out.task_id, board_id: out.board_id },
+            result: { ok: true, message: out.message, task_id: out.task_id, board_id: out.board_id, note_id: out.note_id },
           };
         } catch (e) {
           update = { status: "failed", result: { ok: false, message: (e as Error).message } };
@@ -87,8 +86,6 @@ export async function POST(req: Request) {
       const { data: final } = await sb.from("actions").update(update).eq("id", id).select("*").single();
       if (final) emit({ type: "action_update", action: final as ActionRow });
     }
-
-    if (changed) emit({ type: "tasks_changed" });
 
     // Continue the conversation once a message has no pending changes left.
     for (const [messageId, conversationId] of touched) {

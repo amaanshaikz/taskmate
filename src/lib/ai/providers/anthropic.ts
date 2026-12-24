@@ -51,17 +51,24 @@ function userContent(
   return blocks;
 }
 
+/**
+ * Claude's thinking is only valid after exactly the instructions, tools and messages it was
+ * written for. Those change here (new app versions, older page copies left out), so thinking
+ * is sent back only for the turn in progress, where it's needed to finish a round of tools.
+ */
 function toMessages(history: ChatEntry[], files: Record<string, string>): Anthropic.Beta.BetaMessageParam[] {
   const out: Anthropic.Beta.BetaMessageParam[] = [];
-  for (const e of history) {
+  const turnStart = history.findLastIndex((e) => e.role === "user");
+  for (const [i, e] of history.entries()) {
     if (e.role === "user") {
       out.push({ role: "user", content: userContent(e, files) });
     } else if (e.role === "assistant") {
       const sameProvider = e.provider === "anthropic" && Array.isArray(e.raw);
       const cleanStop = e.stop === "end" || e.stop === "tool_calls";
       if (sameProvider && cleanStop) {
-        // Sent back unchanged so thinking blocks stay valid.
-        out.push({ role: "assistant", content: e.raw as Anthropic.Beta.BetaContentBlockParam[] });
+        const raw = e.raw as Anthropic.Beta.BetaContentBlockParam[];
+        const content = i > turnStart ? raw : raw.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+        out.push({ role: "assistant", content: content.length ? content : "(no reply)" });
       } else {
         const text = [e.text, toolCallsAsText(e.toolCalls)].filter(Boolean).join("\n");
         out.push({ role: "assistant", content: text || "(no reply)" });
@@ -124,12 +131,17 @@ export const anthropicAdapter: ProviderAdapter = {
 
   async runTurn({ model, system, history, tools, files, onText, signal }): Promise<TurnResult> {
     const withFallback = FALLBACK_MODELS.has(model);
-    try {
+    const request = (dropStaleThinking: boolean) => {
+      const betas = [
+        ...(withFallback ? ["server-side-fallback-2026-07-01" as const] : []),
+        ...(dropStaleThinking ? ["thinking-binding-controls-2026-08-01" as const] : []),
+      ];
       const stream = getClient().beta.messages.stream(
         {
           model,
           max_tokens: 16000,
-          system,
+          // The instructions and tools are the same in every chat, so they get a cache entry of their own.
+          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
           cache_control: { type: "ephemeral" },
           output_config: { effort: "medium" },
           tools: tools.map((t) => ({
@@ -139,14 +151,23 @@ export const anthropicAdapter: ProviderAdapter = {
             eager_input_streaming: true,
           })),
           messages: toMessages(history, files),
-          ...(withFallback
-            ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
+          ...(dropStaleThinking
+            ? { thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: "drop_block" as const } } }
             : {}),
+          ...(withFallback ? { fallbacks: "default" as const } : {}),
+          ...(betas.length ? { betas } : {}),
         },
         { signal },
       );
       stream.on("text", (delta) => onText(delta));
-      const message = await stream.finalMessage();
+      return stream.finalMessage();
+    };
+    try {
+      const message = await request(false).catch((err) => {
+        // The app was updated while this turn waited for approval: carry on without its thinking.
+        if (err instanceof Anthropic.BadRequestError && err.message.includes("bound to a different conversation")) return request(true);
+        throw err;
+      });
 
       const text = message.content
         .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")

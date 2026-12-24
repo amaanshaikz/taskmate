@@ -10,7 +10,7 @@ import {
   Frame,
   ListChecks,
   ListTodo,
-  Loader2,
+  NotebookPen,
   Pencil,
   Redo2,
   RectangleHorizontal,
@@ -106,7 +106,7 @@ export function Toolbar({
   canRedo: boolean;
 }) {
   return (
-    <div className="pointer-events-auto flex max-w-[calc(100vw-16px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-border bg-card/95 p-1 shadow-card backdrop-blur [scrollbar-width:none]">
+    <div className="pointer-events-auto flex max-w-[calc(100cqw-16px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-border bg-card/95 p-1 shadow-card backdrop-blur [scrollbar-width:none]">
       {TOOLS.map(({ tool, label, key, icon: Icon }) => (
         <IconButton
           key={key}
@@ -167,8 +167,8 @@ export function SelectionBar({
   onDuplicate,
   onDelete,
   onToTasks,
+  onNote,
   onTidy,
-  leaving,
 }: {
   nodes: BoardNode[];
   edges: BoardEdge[];
@@ -181,9 +181,10 @@ export function SelectionBar({
   onDelete: () => void;
   /** Sends the selected items to the assistant to become tasks. */
   onToTasks: () => void;
+  /** Puts the selected items in a note as a diagram. */
+  onNote: () => void;
   /** Lines up the selection (or a frame's contents); missing when there's nothing to tidy. */
   onTidy?: () => void;
-  leaving: boolean;
 }) {
   if (!nodes.length && !edges.length) return null;
   const colorable = nodes.filter((n) => n.type === "sticky" || n.type === "shape" || n.type === "frame");
@@ -198,17 +199,16 @@ export function SelectionBar({
   const canMakeTasks = nodes.some((n) => n.type === "frame" || (n.type !== "task" && !!n.data.text?.trim()));
 
   return (
-    <div className="pointer-events-auto flex max-w-[calc(100vw-16px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-border bg-card/95 p-1 shadow-card backdrop-blur [scrollbar-width:none]">
+    <div className="pointer-events-auto flex max-w-[calc(100cqw-16px)] items-center gap-0.5 overflow-x-auto rounded-2xl border border-border bg-card/95 p-1 shadow-card backdrop-blur [scrollbar-width:none]">
       {canMakeTasks && (
         <>
           <button
             type="button"
             onClick={onToTasks}
-            disabled={leaving}
             title="Ask the assistant to turn the selected notes into tasks (you approve each one)"
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 text-[13px] font-medium text-accent-soft-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-60 max-sm:h-8"
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 text-[13px] font-medium text-accent-soft-foreground transition-colors hover:bg-accent hover:text-accent-foreground max-sm:h-8"
           >
-            {leaving ? <Loader2 className="size-4 animate-spin" /> : <ListChecks className="size-4" />}
+            <ListChecks className="size-4" />
             Turn into tasks
           </button>
           <Divider />
@@ -267,6 +267,11 @@ export function SelectionBar({
       {onTidy && (
         <IconButton label="Tidy up: line these up neatly (⇧T)" onClick={onTidy}>
           <WandSparkles />
+        </IconButton>
+      )}
+      {nodes.length > 0 && (
+        <IconButton label="Add to a note" onClick={onNote}>
+          <NotebookPen />
         </IconButton>
       )}
       {nodes.length > 0 && (

@@ -5,9 +5,11 @@ import { rejectPending, runAgent } from "@/lib/ai/agent";
 import { findModel } from "@/lib/ai/models";
 import { eventStream } from "@/lib/ai/stream";
 import { isValidTimeZone, nowLabel } from "@/lib/format";
+import { PAGE_NAMES } from "@/lib/chat-types";
 import type { ChatEntry } from "@/lib/ai/types";
 import { MAX_FILE_BYTES, MAX_FILES, kindOf } from "@/lib/attachments";
 import { loadBoardOutline } from "@/lib/ai/boards";
+import { readNote } from "@/lib/ai/notes";
 
 export const maxDuration = 120;
 
@@ -31,6 +33,10 @@ const Body = z.object({
   board: z
     .object({ id: z.uuid(), items: z.array(z.string().min(1).max(64)).max(500).optional() })
     .optional(),
+  /** The note open beside the chat, and the text highlighted in it. */
+  note: z.object({ id: z.uuid(), selection: z.string().trim().max(8000).optional() }).optional(),
+  /** Any other page open beside the chat. */
+  page: z.enum(PAGE_NAMES).optional(),
 });
 
 export async function POST(req: Request) {
@@ -65,6 +71,13 @@ export async function POST(req: Request) {
   }
   const selected = !!parsed.data.board?.items?.length;
 
+  let note: Awaited<ReturnType<typeof readNote>> = null;
+  if (parsed.data.note) {
+    note = await readNote(sb, parsed.data.note.id);
+    if (!note) return Response.json({ error: "That note no longer exists" }, { status: 404 });
+  }
+  const selection = parsed.data.note?.selection || undefined;
+
   // The model call is not tied to the request, so a reply still gets saved if
   // the page is closed mid-answer.
   return eventStream(async (emit) => {
@@ -93,11 +106,15 @@ export async function POST(req: Request) {
       text,
       ...(attachments.length ? { attachments } : {}),
       ...(board ? { board: { id: board.id, title: board.title, count: board.count, selected } } : {}),
+      ...(note ? { note: { id: note.id, title: note.title, ...(selection ? { selection } : {}) } } : {}),
       context:
         `Now: ${nowLabel(tz)}\nCategories: ${categories.map((c) => c.name).join(", ") || "none yet"}` +
+        (parsed.data.page ? `\nOpen page: ${parsed.data.page}` : "") +
         (board
           ? `\n<board id="${board.id}" scope="${selected ? "items the user selected" : "whole board"}">\n${board.text}\n</board>`
-          : ""),
+          : "") +
+        (note ? `\n<note id="${note.id}">\n${note.text}\n</note>` : "") +
+        (selection ? `\n<selection>\n${selection}\n</selection>` : ""),
     };
     const { data: saved, error } = await sb
       .from("messages")

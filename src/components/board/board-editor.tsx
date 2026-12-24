@@ -2,8 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -22,8 +21,7 @@ import {
   type Viewport,
   type XYPosition,
 } from "@xyflow/react";
-import { ArrowLeft, Check, CloudOff, Loader2, Sparkles, TriangleAlert } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { ArrowLeft, NotebookPen } from "lucide-react";
 import {
   AUTO_HEIGHT,
   BOARD_COLORS,
@@ -32,6 +30,7 @@ import {
   newId,
   toFlowEdge,
   toFlowNode,
+  toStored,
   type BoardColor,
   type BoardEdge,
   type BoardNode,
@@ -50,6 +49,10 @@ import { NODE_TYPES } from "./nodes";
 import { ArrowMarkers, EDGE_TYPES } from "./flow-edge";
 import { SelectionBar, TaskPicker, Toolbar, TOOL_KEYS, type Tool } from "./toolbar";
 import { useBoardSave } from "./use-board-save";
+import { SaveProblem, SaveStatus } from "@/components/save-status";
+import { AskAI, useAssistant, useAssistantPage } from "@/components/chat/assistant";
+import { AddToNote } from "@/components/notes/add-to-note";
+import { rememberCopied } from "@/lib/board-clipboard";
 import { layoutItems, sidesFor } from "@/lib/board-layout";
 
 type Props = {
@@ -72,6 +75,7 @@ export function BoardEditor(props: Props) {
 // ── Geometry helpers ─────────────────────────────
 
 const GRID = 16;
+const DELETE_KEYS = ["Backspace", "Delete"];
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 
 function sizeOf(n: BoardNode) {
@@ -212,39 +216,85 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
   );
   const save = useBoardSave({ boardId, version, nodes, edges, onRemote });
 
-  // ── To the assistant ──
-  const router = useRouter();
-  const [leaving, setLeaving] = useState(false);
-  // Coming back to this board from the chat shows the kept page again: drop the spinner.
-  useEffect(() => () => setLeaving(false), []);
-  const openChat = useCallback(
-    async (opts: { items?: string[]; count?: number; prompt?: string; send?: boolean } = {}) => {
-      setLeaving(true);
-      await save.flushNow(); // the chat reads the saved board
-      const p = new URLSearchParams({ board: boardId });
-      if (opts.items?.length) {
-        p.set("items", opts.items.join(","));
-        p.set("n", String(opts.count ?? opts.items.length));
-      }
-      if (opts.prompt) p.set("q", opts.prompt);
-      if (opts.send) p.set("send", "1");
-      router.push(`/chat?${p.toString()}`);
-    },
-    [save, boardId, router],
+  // ── The assistant beside the board ──
+  const { open: chatOpen, ask } = useAssistant();
+  // The chat was the last thing used, so board shortcuts (S, Delete, ⌘Z…) stay off.
+  const [chatUsed, setChatUsed] = useState(false);
+  const inChat = chatOpen && chatUsed;
+  useEffect(() => {
+    const onUse = (e: Event) => setChatUsed(e.target instanceof Element && !!e.target.closest("[data-assistant]"));
+    document.addEventListener("pointerdown", onUse, true);
+    document.addEventListener("focusin", onUse);
+    return () => {
+      document.removeEventListener("pointerdown", onUse, true);
+      document.removeEventListener("focusin", onUse);
+    };
+  }, []);
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+
+  // What's selected, as text, so moving things around doesn't redraw the chat.
+  const picked = useMemo(() => {
+    const ids = new Set(nodes.filter((n) => n.selected).map((n) => n.id));
+    for (const n of nodes) if (n.parentId && ids.has(n.parentId)) ids.add(n.id); // a frame brings its contents
+    return JSON.stringify({ items: [...ids], count: nodes.filter((n) => ids.has(n.id) && n.type !== "frame").length });
+  }, [nodes]);
+
+  /** Loads what the assistant changed, and moves the view if it added something out of sight. */
+  const showChanges = useCallback(async () => {
+    const before = new Set(rf.getNodes().map((n) => n.id));
+    await saveRef.current.checkRemote();
+    setTimeout(() => {
+      const added = rf.getNodes().filter((n) => !before.has(n.id));
+      const view = wrapper.current?.getBoundingClientRect();
+      if (!added.length || !view) return;
+      const b = rf.getNodesBounds(added);
+      const from = rf.flowToScreenPosition({ x: b.x, y: b.y });
+      const to = rf.flowToScreenPosition({ x: b.x + b.width, y: b.y + b.height });
+      const visible = from.x >= view.left && from.y >= view.top + 56 && to.x <= view.right && to.y <= view.bottom - 64;
+      if (!visible) void rf.fitView({ nodes: added, padding: { top: "96px", bottom: "88px", x: "32px" }, maxZoom: 1, duration: 400 });
+    }, 80);
+  }, [rf]);
+
+  useAssistantPage(
+    useMemo(
+      () => ({
+        board: {
+          id: boardId,
+          title,
+          ...(JSON.parse(picked) as { items: string[]; count: number }),
+          onClearSelection: () => setNodes(deselectNodes),
+          beforeSend: () => saveRef.current.flushNow(),
+          onChanged: () => void showChanges(),
+        },
+      }),
+      [boardId, title, picked, setNodes, showChanges],
+    ),
   );
 
-  const toTasks = useCallback(() => {
-    const all = rf.getNodes();
-    const ids = new Set(all.filter((n) => n.selected).map((n) => n.id));
-    for (const n of all) if (n.parentId && ids.has(n.parentId)) ids.add(n.id); // a frame brings its contents
-    const count = all.filter((n) => ids.has(n.id) && n.type !== "frame").length;
-    void openChat({
-      items: [...ids],
-      count,
-      prompt: count === 1 ? "Turn this note into a task" : "Turn these notes into tasks",
-      send: true,
+  // Opening the chat narrows the board: slide the view so what was in the middle stays there.
+  const width = useRef(0);
+  useEffect(() => {
+    // Reports after the layout effect below, which therefore still sees the old width.
+    const seen = new ResizeObserver(([e]) => {
+      width.current = e.contentRect.width;
     });
-  }, [rf, openChat]);
+    if (wrapper.current) seen.observe(wrapper.current);
+    return () => seen.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const change = width.current && wrapper.current ? wrapper.current.clientWidth - width.current : 0;
+    if (!change) return;
+    const vp = rf.getViewport();
+    void rf.setViewport({ ...vp, x: vp.x + change / 2 });
+  }, [chatOpen, rf]);
+
+  const toTasks = useCallback(() => {
+    const { count } = JSON.parse(picked) as { count: number };
+    ask(count === 1 ? "Turn this note into a task" : "Turn these notes into tasks");
+  }, [picked, ask]);
 
   // ── Tasks (task cards show the live task) ──
   const [doneOverride, setDoneOverride] = useState<Record<string, Status>>({});
@@ -546,7 +596,8 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
         const b = byId.get(e.target);
         if (!a || !b) return e;
         const dir = flowOf.get(a.id) === flowOf.get(b.id) && a.parentId === b.parentId ? flowOf.get(a.id) : undefined;
-        const s = sidesFor(rect(a), rect(b), dir);
+        const others = next.filter((n) => n.type !== "frame" && n.id !== a.id && n.id !== b.id).map(rect);
+        const s = sidesFor(rect(a), rect(b), dir, others);
         return { ...e, sourceHandle: s.fromSide, targetHandle: s.toSide };
       }),
     );
@@ -556,22 +607,36 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
   const canTidy = useMemo(() => tidyGroups(nodes).groups.length > 0, [nodes, tidyGroups]);
   const selEdges = useMemo(() => edges.filter((e) => e.selected), [edges]);
 
+  // ── To a note ──
+  const [noteItems, setNoteItems] = useState<string[] | null>(null); // null = closed, [] = the whole board
+  const shareCopy = useCallback(
+    (p: Payload) => {
+      const titles = new Map([...taskMap].map(([id, t]) => [id, t.title]));
+      rememberCopied({ text: p.text, title, board: boardId, ...toStored(p.nodes, p.edges) }, titles);
+    },
+    [taskMap, title, boardId],
+  );
+
   // ── Keyboard and clipboard ──
-  const keys = useRef({ undo, redo, collect, insert, pasteInternal, addNode, addStickiesFromText, deleteSelected, startEditing, tidyUp });
+  const keys = useRef({ undo, redo, collect, insert, pasteInternal, addNode, addStickiesFromText, deleteSelected, startEditing, tidyUp, shareCopy, inChat });
   useEffect(() => {
-    keys.current = { undo, redo, collect, insert, pasteInternal, addNode, addStickiesFromText, deleteSelected, startEditing, tidyUp };
+    keys.current = { undo, redo, collect, insert, pasteInternal, addNode, addStickiesFromText, deleteSelected, startEditing, tidyUp, shareCopy, inChat };
   });
 
   useEffect(() => {
     const busy = (t: EventTarget | null) =>
-      t instanceof HTMLElement &&
-      (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest("[role=dialog]"));
+      keys.current.inChat ||
+      (t instanceof HTMLElement &&
+        (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest("[role=dialog]")));
     let pasteSeen = false;
 
     const copy = (cut: boolean) => {
       const p = keys.current.collect();
       if (!p) return;
+      // Never empty, so a paste can tell this copy apart from other clipboard text.
+      if (!p.text) p.text = "Copied from a Taskmate board";
       clipboard = p;
+      keys.current.shareCopy(p); // so a note can paste it as a diagram
       navigator.clipboard?.writeText(p.text).catch(() => {});
       if (cut) keys.current.deleteSelected();
     };
@@ -685,7 +750,7 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
 
   return (
     <BoardContext.Provider value={api}>
-      <div ref={wrapper} className="tm-board absolute inset-0">
+      <div ref={wrapper} className="tm-board @container absolute inset-0">
         <ArrowMarkers />
         <ReactFlow<BoardNode, BoardEdge>
           nodes={nodes}
@@ -743,7 +808,7 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
           connectionRadius={28}
           snapToGrid
           snapGrid={[GRID, GRID]}
-          deleteKeyCode={["Backspace", "Delete"]}
+          deleteKeyCode={inChat ? null : DELETE_KEYS}
           multiSelectionKeyCode={["Shift", "Meta", "Control"]}
           selectionKeyCode={null}
           selectionOnDrag={!isTouch}
@@ -757,12 +822,12 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
           attributionPosition="top-right"
         >
           <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.3} />
-          <Controls showInteractive={false} position="bottom-left" className="max-md:hidden!" />
+          <Controls showInteractive={false} position="bottom-left" className="@max-md:hidden!" />
           <MiniMap<BoardNode>
             pannable
             zoomable
             position="bottom-right"
-            className="max-md:hidden!"
+            className="@max-3xl:hidden!"
             nodeBorderRadius={4}
             nodeColor={(n) =>
               n.type === "frame"
@@ -776,14 +841,13 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
               boardId={boardId}
               title={title}
               save={save}
-              onAsk={() => void openChat()}
-              leaving={leaving}
+              onNote={() => setNoteItems([])}
             />
           </Panel>
 
-          <Panel position="top-center" className="mx-0! mt-16! w-max max-w-[calc(100%-16px)] 2xl:mt-3!">
+          <Panel position="top-center" className="mt-16! w-max max-w-[calc(100%-16px)] @7xl:mt-3!">
             <div className="flex flex-col items-center gap-2">
-              <SaveProblem save={save} />
+              <SaveProblem save={save} noun="board" listHref="/plan" listLabel="All boards" />
               <SelectionBar
                 nodes={selNodes}
                 edges={selEdges}
@@ -805,8 +869,8 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
                 }}
                 onDelete={deleteSelected}
                 onToTasks={toTasks}
+                onNote={() => setNoteItems(selNodes.map((n) => n.id))}
                 onTidy={canTidy ? tidyUp : undefined}
-                leaving={leaving}
               />
             </div>
           </Panel>
@@ -837,6 +901,13 @@ function Canvas({ boardId, title, version, initial, tasks, categories }: Props) 
         )}
       </div>
 
+      <AddToNote
+        open={noteItems !== null}
+        onOpenChange={(o) => !o && setNoteItems(null)}
+        boardId={boardId}
+        items={noteItems ?? []}
+        beforeAdd={save.flushNow}
+      />
       <TaskPicker
         open={pickerOpen}
         onOpenChange={setPickerOpen}
@@ -859,17 +930,22 @@ function BoardHeader({
   boardId,
   title,
   save,
-  onAsk,
-  leaving,
+  onNote,
 }: {
   boardId: string;
   title: string;
   save: Save;
-  onAsk: () => void;
-  leaving: boolean;
+  onNote: () => void;
 }) {
   const [value, setValue] = useState(title);
   const [savedTitle, setSavedTitle] = useState(title);
+  // Renamed somewhere else (by the assistant, say): show the new name.
+  const [given, setGiven] = useState(title);
+  if (given !== title) {
+    setGiven(title);
+    setSavedTitle(title);
+    setValue(title);
+  }
 
   function commit() {
     const next = value.trim();
@@ -882,16 +958,6 @@ function BoardHeader({
       }
     });
   }
-
-  const s = save.state;
-  const status =
-    s.kind === "saving" || (save.dirty && s.kind === "idle")
-      ? { icon: <Loader2 className="size-3.5 animate-spin" />, text: "Saving…" }
-      : s.kind === "offline"
-        ? { icon: <CloudOff className="size-3.5" />, text: "Offline, will retry" }
-        : s.kind === "conflict" || s.kind === "error"
-          ? { icon: <TriangleAlert className="size-3.5 text-danger" />, text: "Not saved" }
-          : { icon: <Check className="size-3.5" />, text: "Saved" };
 
   return (
     <div className="flex items-center gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-card backdrop-blur">
@@ -917,65 +983,20 @@ function BoardHeader({
           }
         }}
         size={Math.min(28, Math.max(8, value.length + 1))}
-        className="h-8 min-w-0 rounded-md bg-transparent px-1.5 text-[14.5px] font-semibold outline-none hover:bg-muted focus:bg-muted max-sm:max-w-[38vw]"
+        className="h-8 min-w-0 rounded-md bg-transparent px-1.5 text-[14.5px] font-semibold outline-none hover:bg-muted focus:bg-muted @max-lg:max-w-[38cqw]"
       />
-      <span className="flex items-center gap-1 text-[12px] whitespace-nowrap text-subtle-foreground" aria-live="polite">
-        {status.icon}
-        <span className="max-sm:hidden">{status.text}</span>
-      </span>
+      <SaveStatus save={save} />
       <span className="mx-1.5 h-5 w-px bg-border" />
+      <AskAI title="Ask the assistant about this board, or to change it" labelClass="@max-lg:hidden" />
       <button
         type="button"
-        onClick={onAsk}
-        disabled={leaving}
-        title="Ask the assistant about this board"
-        className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
+        onClick={onNote}
+        title="Add this board to a note as a diagram"
+        className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        {leaving ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-        <span className="max-sm:hidden">Ask AI</span>
+        <NotebookPen className="size-4" />
+        <span className="@max-lg:hidden">Add to note</span>
       </button>
-    </div>
-  );
-}
-
-function SaveProblem({ save }: { save: Save }) {
-  const s = save.state;
-  if (s.kind !== "conflict" && s.kind !== "error") return null;
-  return (
-    <div className="pointer-events-auto flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 text-[13.5px] shadow-card">
-      <TriangleAlert className="size-4 shrink-0 text-danger" />
-      {s.kind === "conflict" ? (
-        <>
-          <span className="min-w-0 flex-1">This board was changed on another device.</span>
-          <button
-            type="button"
-            onClick={save.loadLatest}
-            className="rounded-lg bg-muted px-2.5 py-1 font-medium hover:bg-border"
-          >
-            Load latest
-          </button>
-          <button
-            type="button"
-            onClick={save.keepMine}
-            className="rounded-lg bg-accent px-2.5 py-1 font-medium text-accent-foreground hover:bg-accent-hover"
-          >
-            Keep mine
-          </button>
-        </>
-      ) : (
-        <>
-          <span className="min-w-0 flex-1">{s.message}</span>
-          {s.gone ? (
-            <Link href="/plan" className={cn("rounded-lg bg-muted px-2.5 py-1 font-medium hover:bg-border")}>
-              All boards
-            </Link>
-          ) : (
-            <button type="button" onClick={save.retry} className="rounded-lg bg-muted px-2.5 py-1 font-medium hover:bg-border">
-              Try again
-            </button>
-          )}
-        </>
-      )}
     </div>
   );
 }

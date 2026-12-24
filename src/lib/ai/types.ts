@@ -26,6 +26,8 @@ export type ChatEntry =
       attachments?: Attachment[];
       /** A Plan board sent with the message (its outline is in `context`). */
       board?: BoardRef;
+      /** The note open beside the chat (its text is in `context`). */
+      note?: NoteRef;
     }
   | {
       role: "assistant";
@@ -86,6 +88,9 @@ export interface ProviderAdapter {
 /** Helpers for adapters that receive history written by another provider. */
 /** A board attached to a chat message: the whole board, or the items selected on it. */
 export type BoardRef = { id: string; title: string; count: number; selected: boolean };
+
+/** A note sent with a chat message, and the part that was highlighted in it. */
+export type NoteRef = { id: string; title: string; selection?: string };
 
 export function userText(entry: Extract<ChatEntry, { role: "user" }>) {
   return entry.context ? `${entry.text}\n\n<context>\n${entry.context}\n</context>` : entry.text;

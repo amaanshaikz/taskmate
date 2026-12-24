@@ -2,7 +2,8 @@ import "server-only";
 import { addDays, addMonths, addWeeks } from "date-fns";
 import type { Supabase } from "@/lib/supabase/server";
 import type { Category, Priority, Repeat, Status, Task } from "@/lib/types";
-import { undoDrawing, type DrawingRecord } from "@/lib/board-store";
+import { undoBoardEdit, undoDrawing, type DrawingRecord, type EditBoardRecord } from "@/lib/board-store";
+import { undoNote, undoPicture, type NoteRecord } from "@/lib/note-store";
 
 // Every change to tasks and categories goes through this file, whether it
 // comes from a page (actor "user") or from an approved AI action (actor "ai").
@@ -390,9 +391,15 @@ export async function undoActivity(sb: Supabase, activityId: string) {
   const before = entry.before as Record<string, unknown> | null;
   const after = entry.after as Record<string, unknown> | null;
 
-  if (entry.entity === "board") {
+  if (entry.entity === "board" && entry.action === "edit") {
+    const rec = after as unknown as EditBoardRecord;
+    await undoBoardEdit(sb, rec);
+    if (rec.picture) await undoPicture(sb, rec.picture);
+  } else if (entry.entity === "board") {
     // An AI drawing: take back what it added (and the board, if it made one).
     await undoDrawing(sb, after as unknown as DrawingRecord);
+  } else if (entry.entity === "note") {
+    await undoNote(sb, entry.entity_id, { before, after } as NoteRecord);
   } else if (entry.entity === "task") {
     switch (entry.action) {
       case "create": {
@@ -443,6 +450,8 @@ export async function undoActivity(sb: Supabase, activityId: string) {
     }
   }
 
-  await sb.from("activity_log").update({ undone_at: new Date().toISOString() }).eq("id", activityId);
-  await sb.from("actions").update({ status: "undone" }).eq("activity_id", activityId);
+  await Promise.all([
+    sb.from("activity_log").update({ undone_at: new Date().toISOString() }).eq("id", activityId),
+    sb.from("actions").update({ status: "undone" }).eq("activity_id", activityId),
+  ]);
 }

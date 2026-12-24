@@ -80,20 +80,39 @@ function snap(v: number) {
   return Math.round(v / 16) * 16;
 }
 
+type Rect = { x: number; y: number; w: number; h: number };
+
 /**
  * Which sides an arrow should leave and enter by, from where the two items sit.
  * In a laid-out flow, an arrow that points back against the flow (a "retry" loop)
  * goes around the top (or the left, in a downward flow) instead of through the boxes.
+ * An arrow that would run through one of `others` goes around it, if it can.
  */
-export function sidesFor(
-  a: { x: number; y: number; w: number; h: number },
-  b: { x: number; y: number; w: number; h: number },
-  dir?: LayoutDirection,
-): { fromSide: Side; toSide: Side } {
+export function sidesFor(a: Rect, b: Rect, dir?: LayoutDirection, others: Rect[] = []): { fromSide: Side; toSide: Side } {
   const dx = b.x + b.w / 2 - (a.x + a.w / 2);
   const dy = b.y + b.h / 2 - (a.y + a.h / 2);
   if (dir === "right" && b.x + b.w <= a.x) return { fromSide: "t", toSide: "t" };
   if (dir === "down" && b.y + b.h <= a.y) return { fromSide: "l", toSide: "l" };
-  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? { fromSide: "r", toSide: "l" } : { fromSide: "l", toSide: "r" };
-  return dy >= 0 ? { fromSide: "b", toSide: "t" } : { fromSide: "t", toSide: "b" };
+  const across = Math.abs(dx) >= Math.abs(dy);
+  const direct: [Side, Side] = across ? (dx >= 0 ? ["r", "l"] : ["l", "r"]) : dy >= 0 ? ["b", "t"] : ["t", "b"];
+  const around: [Side, Side][] = across ? [["b", "b"], ["t", "t"]] : [["r", "r"], ["l", "l"]];
+  const clear = ([from, to]: [Side, Side]) => !others.some((o) => crosses(a, from, b, to, o));
+  const [fromSide, toSide] = [direct, ...around].find(clear) ?? direct;
+  return { fromSide, toSide };
+}
+
+/** Whether an arrow drawn between these sides (straight lines, square corners) runs through `o`. */
+function crosses(a: Rect, from: Side, b: Rect, to: Side, o: Rect) {
+  const at = (r: Rect, s: Side) => ({
+    x: s === "l" ? r.x : s === "r" ? r.x + r.w : r.x + r.w / 2,
+    y: s === "t" ? r.y : s === "b" ? r.y + r.h : r.y + r.h / 2,
+  });
+  const [p, q] = [at(a, from), at(b, to)];
+  const upright = from === "t" || from === "b"; // leaves up or down, so the middle part runs across
+  const key = upright ? "y" : "x";
+  const mid = from !== to ? (p[key] + q[key]) / 2 : from === "b" || from === "r" ? Math.max(p[key], q[key]) + 24 : Math.min(p[key], q[key]) - 24;
+  const [m, n] = upright ? [{ x: p.x, y: mid }, { x: q.x, y: mid }] : [{ x: mid, y: p.y }, { x: mid, y: q.y }];
+  return [[p, m], [m, n], [n, q]].some(
+    ([s, e]) => Math.min(s.x, e.x) < o.x + o.w && Math.max(s.x, e.x) > o.x && Math.min(s.y, e.y) < o.y + o.h && Math.max(s.y, e.y) > o.y,
+  );
 }

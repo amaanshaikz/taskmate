@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useMemo, useTransition } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
@@ -9,6 +9,7 @@ import {
   CheckSquare,
   MessageSquare,
   MoreHorizontal,
+  NotebookPen,
   Plus,
   Settings,
   Shapes,
@@ -20,6 +21,7 @@ import { differenceInCalendarDays } from "date-fns";
 import { cn } from "@/lib/utils";
 import { categoryHex, type Category, type Conversation, type Task } from "@/lib/types";
 import { deleteConversationAction } from "@/app/(app)/actions";
+import { useAssistant } from "@/components/chat/assistant";
 import { LogoMark } from "@/components/logo-mark";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -85,7 +87,7 @@ function SectionLabel({ children, action }: { children: React.ReactNode; action?
 export function Sidebar({ email, categories, conversations, openTasks, onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const search = useSearchParams();
-  const router = useRouter();
+  const { chatId, newChat } = useAssistant();
   const [, startTransition] = useTransition();
   const activeCategory = pathname === "/tasks" ? search.get("category") : null;
 
@@ -107,7 +109,7 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
   function removeChat(id: string) {
     startTransition(async () => {
       await deleteConversationAction(id);
-      if (pathname === `/chat/${id}`) router.push("/chat");
+      if (chatId === id) newChat();
     });
   }
 
@@ -119,7 +121,10 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
         <span className="text-[15px] font-semibold tracking-tight">Taskmate</span>
         <Link
           href="/chat"
-          onClick={onNavigate}
+          onClick={() => {
+            newChat();
+            onNavigate?.();
+          }}
           title="New chat"
           aria-label="New chat"
           className="ml-auto flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
@@ -129,12 +134,12 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
-        {/* Assistant */}
+        {/* Assistant: the current chat, full size */}
         <NavItem
-          href="/chat"
+          href={chatId ? `/chat/${chatId}` : "/chat"}
           icon={MessageSquare}
           label="Assistant"
-          active={pathname === "/chat"}
+          active={pathname.startsWith("/chat")}
           onNavigate={onNavigate}
         />
 
@@ -219,6 +224,13 @@ export function Sidebar({ email, categories, conversations, openTasks, onNavigat
             icon={Shapes}
             label="Plan"
             active={pathname === "/plan" || pathname.startsWith("/plan/")}
+            onNavigate={onNavigate}
+          />
+          <NavItem
+            href="/notes"
+            icon={NotebookPen}
+            label="Notes"
+            active={pathname === "/notes" || pathname.startsWith("/notes/")}
             onNavigate={onNavigate}
           />
         </div>

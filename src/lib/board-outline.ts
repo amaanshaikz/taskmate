@@ -1,5 +1,6 @@
 // Turns a board into a short text outline for the AI: frames, items in reading order,
-// and arrows by name. The AI never sees coordinates, which keeps it cheap and reliable.
+// and arrows by name. Each item starts with its #id, which is how the AI says what to change.
+// It never sees coordinates, which keeps it cheap and reliable.
 
 import type { StoredEdge, StoredNode } from "@/lib/board";
 
@@ -74,10 +75,10 @@ export function outlineBoard({
     items.filter((n) => (n.parent ?? undefined) === frameId).sort((a, b) => readingOrder(abs(a), abs(b)));
 
   for (const f of frames) {
-    lines.push(`Frame "${clip(f.text || "Frame")}":`);
+    lines.push(`#${f.id} Frame "${clip(f.text || "Frame")}":`);
     const inside = inFrame(f.id);
     if (!inside.length) lines.push("  (empty)");
-    for (const n of inside) lines.push(`  - ${describe(n)}`);
+    for (const n of inside) lines.push(`  - #${n.id} ${describe(n)}`);
   }
   // Items whose frame isn't part of the selection, or that aren't in a frame.
   const frameIds = new Set(frames.map((f) => f.id));
@@ -86,18 +87,19 @@ export function outlineBoard({
     .sort((a, b) => readingOrder(abs(a), abs(b)));
   if (loose.length) {
     if (frames.length) lines.push("Not in a frame:");
-    for (const n of loose) lines.push(`${frames.length ? "  " : ""}- ${describe(n)}`);
+    for (const n of loose) lines.push(`${frames.length ? "  " : ""}- #${n.id} ${describe(n)}`);
   }
 
   const pickedIds = new Set(picked.map((n) => n.id));
+  const textOf = (n: StoredNode) =>
+    clip(n.kind === "task" ? ((n.taskId && tasks.get(n.taskId)?.title) || "deleted task") : n.text?.trim() || `(empty ${kindLabel(n)})`);
+  const uses = new Map<string, number>();
+  for (const n of nodes) uses.set(textOf(n), (uses.get(textOf(n)) ?? 0) + 1);
   const name = (id: string) => {
     const n = byId.get(id);
     if (!n) return "?";
-    if (n.kind === "task") {
-      const t = n.taskId ? tasks.get(n.taskId) : undefined;
-      return `"${clip(t?.title ?? "deleted task")}"`;
-    }
-    return `"${clip(n.text?.trim() || `(empty ${kindLabel(n)})`)}"`;
+    const text = textOf(n);
+    return `"${text}"${uses.get(text)! > 1 ? ` #${id}` : ""}`; // two items can say the same
   };
   const arrows = edges.filter((e) => pickedIds.has(e.from) && pickedIds.has(e.to));
   if (arrows.length) {

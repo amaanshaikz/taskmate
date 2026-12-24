@@ -12,18 +12,20 @@ import {
   ListTodo,
   Loader2,
   Mic,
+  NotebookPen,
   Paperclip,
   Search,
   Shapes,
   Sparkles,
   Square,
   Sunrise,
+  TextQuote,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { greeting } from "@/lib/dates";
 import { findModel } from "@/lib/ai/models";
-import type { ChatEvent, UIMessage } from "@/lib/chat-types";
+import type { ChatEvent, PageName, UIMessage } from "@/lib/chat-types";
 import type { ActionRow } from "@/lib/types";
 import { undoAction } from "@/app/(app)/actions";
 import { useTaskEditor } from "@/components/tasks/task-editor";
@@ -65,16 +67,47 @@ export type ChatViewProps = {
   conversationId: string | null;
   initialMessages: UIMessage[];
   initialActions: ActionRow[];
+  /** The model to use until another one is picked. */
   modelKey: string;
   available: string[];
-  initialPrompt?: string;
-  /** A Plan board to send with the first message (opened from the board page). */
-  initialBoard?: PendingBoard;
-  /** Send `initialPrompt` right away ("Turn into tasks" on a board). */
-  autoSend?: boolean;
+  /** Full size, rather than beside a page. */
+  full: boolean;
+  visible: boolean;
+  /** The note open beside the chat, if any: every message is about it. */
+  note?: OpenNote;
+  /** The Plan board open beside the chat, if any: every message is about it. */
+  board?: OpenBoard;
+  /** Any other page open beside the chat. */
+  pageName?: PageName;
+  /** A message to send for the user, such as "Turn these notes into tasks". */
+  ask: string | null;
+  onAsked: () => void;
+  /** A new chat was saved, with this id. */
+  onStarted: (id: string) => void;
 };
 
-type PendingBoard = { id: string; title: string; items?: string[]; /** Items selected, not counting frames. */ count?: number };
+/** The page the chat is beside. */
+type Beside = {
+  id: string;
+  title: string;
+  onClearSelection: () => void;
+  /** Saves the page first, since the assistant reads and changes the saved copy. */
+  beforeSend: () => Promise<void>;
+  /** The assistant changed something (or it was undone): show the page's latest version. */
+  onChanged: () => void;
+};
+
+export type OpenNote = Beside & {
+  /** The text highlighted in the note, if any. */
+  selection: string | null;
+};
+
+export type OpenBoard = Beside & {
+  /** Ids of the selected items; empty means the whole board. */
+  items: string[];
+  /** Items selected, not counting frames. */
+  count: number;
+};
 
 export function ChatView(props: ChatViewProps) {
   const router = useRouter();
@@ -85,14 +118,14 @@ export function ChatView(props: ChatViewProps) {
   const [actions, setActions] = useState<Record<string, ActionRow>>(() =>
     Object.fromEntries(props.initialActions.map((a) => [a.id, a])),
   );
-  const [model, setModel] = useState(props.modelKey);
-  const [draft, setDraft] = useState(props.initialPrompt ?? "");
+  const [pickedModel, setModel] = useState<string | null>(null);
+  const model = pickedModel ?? props.modelKey;
+  const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
-  const [board, setBoard] = useState<PendingBoard | null>(props.initialBoard ?? null);
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -105,14 +138,22 @@ export function ChatView(props: ChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const needsRefresh = useRef(false);
-  const failed = useRef(false);
+  const { note, board, pageName, full, visible, ask, onAsked, onStarted } = props;
+  const beside = note ?? board;
+  // The page can change while a reply is still coming in.
+  const besideRef = useRef<Beside | undefined>(beside);
+  const onStartedRef = useRef(onStarted);
+  useEffect(() => {
+    besideRef.current = beside;
+    onStartedRef.current = onStarted;
+  });
 
   // ── Streaming ────────────────────────────────
   const handle = useCallback((e: ChatEvent) => {
     switch (e.type) {
       case "conversation":
         setConversationId(e.id);
-        window.history.replaceState(null, "", `/chat/${e.id}`);
+        onStartedRef.current(e.id);
         needsRefresh.current = true;
         break;
       case "user_saved":
@@ -136,9 +177,9 @@ export function ChatView(props: ChatViewProps) {
         break;
       case "tasks_changed":
         needsRefresh.current = true;
+        besideRef.current?.onChanged();
         break;
       case "error":
-        failed.current = true;
         setStreaming(null);
         setError(e.message);
         break;
@@ -172,12 +213,6 @@ export function ChatView(props: ChatViewProps) {
   const finish = useCallback(() => {
     setBusy(false);
     setStreaming(null);
-    // A refresh right after a new chat starts swaps in the saved chat's page, which
-    // would wipe the error message. Keep the error on screen; the next send refreshes.
-    if (failed.current) {
-      failed.current = false;
-      return;
-    }
     if (needsRefresh.current) {
       needsRefresh.current = false;
       router.refresh();
@@ -247,13 +282,13 @@ export function ChatView(props: ChatViewProps) {
   async function send(text: string) {
     const t = text.trim();
     const picked = files;
-    const pickedBoard = board;
+    const items = board?.items.length ? board.items.slice(0, 500) : undefined;
+    const selection = note?.selection?.slice(0, 8000) || undefined;
     if ((!t && !picked.length) || busy) return;
     dictation.stop();
     setError(null);
     setDraft("");
     setFiles([]);
-    setBoard(null);
     setBusy(true);
     stickToBottom.current = true;
     setMessages((m) => [
@@ -264,26 +299,20 @@ export function ChatView(props: ChatViewProps) {
         text: t,
         callIds: [],
         attachments: picked.map((f) => ({ path: f.id, name: f.name, type: f.type, size: f.size, url: f.preview })),
-        board: pickedBoard
-          ? {
-              id: pickedBoard.id,
-              title: pickedBoard.title,
-              count: pickedBoard.count ?? pickedBoard.items?.length ?? 0,
-              selected: !!pickedBoard.items?.length,
-            }
-          : undefined,
+        board: board ? { id: board.id, title: board.title, count: board.count, selected: !!items } : undefined,
+        note: note ? { id: note.id, title: note.title, selection } : undefined,
       },
     ]);
     try {
       let attachments: Attachment[];
       try {
+        await beside?.beforeSend();
         attachments = await upload(picked);
       } catch (e) {
         // Put everything back so nothing typed or picked is lost.
         setMessages((m) => m.filter((x) => x.id !== "pending-user"));
         setDraft(t);
         setFiles(picked);
-        setBoard(pickedBoard);
         throw e;
       }
       const res = await fetch("/api/chat", {
@@ -293,24 +322,20 @@ export function ChatView(props: ChatViewProps) {
           conversationId,
           text: t,
           attachments,
-          board: pickedBoard ? { id: pickedBoard.id, items: pickedBoard.items } : undefined,
+          board: board ? { id: board.id, items } : undefined,
+          note: note ? { id: note.id, selection } : undefined,
+          page: pageName,
           model,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       });
       await consume(res);
     } catch (e) {
-      failed.current = true;
       setError(e instanceof Error ? e.message : "Couldn't reach the server");
     } finally {
       finish();
     }
   }
-
-  const sendRef = useRef(send);
-  useEffect(() => {
-    sendRef.current = send;
-  });
 
   async function decide(ids: string[], decision: "approve" | "reject") {
     if (!ids.length) return;
@@ -319,6 +344,7 @@ export function ChatView(props: ChatViewProps) {
     setDeciding(new Set(ids));
     stickToBottom.current = true;
     try {
+      await beside?.beforeSend();
       const res = await fetch("/api/chat/decide", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -326,7 +352,6 @@ export function ChatView(props: ChatViewProps) {
       });
       await consume(res);
     } catch (e) {
-      failed.current = true;
       setError(e instanceof Error ? e.message : "Couldn't reach the server");
     } finally {
       setDeciding(new Set());
@@ -339,24 +364,12 @@ export function ChatView(props: ChatViewProps) {
     const res = await undoAction(a.activity_id);
     if (res.ok) {
       setActions((prev) => ({ ...prev, [a.id]: { ...a, status: "undone" } }));
+      beside?.onChanged();
       router.refresh();
     } else {
       setError(res.error);
     }
   }
-
-  // "Turn into tasks" on a board opens the chat and sends right away (once).
-  const autoSent = useRef(false);
-  useEffect(() => {
-    if (!props.autoSend || autoSent.current) return;
-    const t = setTimeout(() => {
-      autoSent.current = true;
-      // Drop ?send=1 so a reload doesn't send it again.
-      window.history.replaceState(null, "", "/chat");
-      void sendRef.current(props.initialPrompt ?? "");
-    }, 0);
-    return () => clearTimeout(t);
-  }, [props.autoSend, props.initialPrompt]);
 
   // ── Derived ──────────────────────────────────
   const byMessage = useMemo(() => {
@@ -370,11 +383,30 @@ export function ChatView(props: ChatViewProps) {
     [actions],
   );
 
+  // "Turn into tasks" on a board, or "Plan my day", sends right away. If that would interrupt something
+  // (a reply, changes waiting for approval, a half-typed message), it's put in the message box instead.
+  const askRef = useRef<(text: string) => void>(() => {});
+  useEffect(() => {
+    askRef.current = (text) => {
+      if (busy || pendingIds.length || draft.trim() || files.length) {
+        setDraft((d) => (d.trim() ? `${d.trimEnd()}\n${text}` : text));
+      } else void send(text);
+    };
+  });
+  useEffect(() => {
+    if (!ask) return;
+    const t = setTimeout(() => {
+      onAsked();
+      askRef.current(ask);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [ask, onAsked]);
+
   // ── Scrolling ────────────────────────────────
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom.current && messages.length > 0) el.scrollTop = el.scrollHeight;
-  }, [messages, streaming, actions, error]);
+  }, [messages, streaming, actions, error, full, visible]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -391,15 +423,35 @@ export function ChatView(props: ChatViewProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl px-4 pt-6 pb-4 md:px-6 md:pt-10">
+      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto">
+        <div className={cn("mx-auto w-full max-w-3xl px-4 pt-6 pb-4", full && "md:px-6 md:pt-10")}>
           {empty ? (
-            <Welcome onPick={send} />
+            note ? (
+              <BesideWelcome
+                intro="Ask about this note or tell me what to change. You'll see each edit before it's made."
+                prompts={note.selection ? SELECTION_PROMPTS : NOTE_PROMPTS}
+                onPick={send}
+              />
+            ) : board ? (
+              <BesideWelcome
+                intro="Ask about this board, or tell me what to add or change. You'll see each change before it's made."
+                prompts={board.items.length ? ITEM_PROMPTS : BOARD_PROMPTS}
+                onPick={send}
+              />
+            ) : full ? (
+              <Welcome onPick={send} />
+            ) : (
+              <BesideWelcome
+                intro="Tell me what you need to do, or ask about your tasks, notes and boards. You'll see each change before it's made."
+                prompts={PAGE_PROMPTS}
+                onPick={send}
+              />
+            )
           ) : (
             <div className="space-y-6">
               {messages.map((m) =>
                 m.role === "user" ? (
-                  <UserBubble key={m.id} text={m.text} attachments={m.attachments} board={m.board} />
+                  <UserBubble key={m.id} text={m.text} attachments={m.attachments} board={m.board} note={m.note} openId={beside?.id} />
                 ) : (
                   <AssistantTurn
                     key={m.id}
@@ -411,6 +463,7 @@ export function ChatView(props: ChatViewProps) {
                     onDecide={(id, d) => decide([id], d)}
                     onUndo={undo}
                     onOpen={openTaskById}
+                    openId={beside?.id}
                     onAddPlan={m.id === lastId && !busy ? () => send(ADD_PLAN_TEXT) : undefined}
                   />
                 ),
@@ -437,7 +490,7 @@ export function ChatView(props: ChatViewProps) {
       </div>
 
       {/* Approval bar + composer */}
-      <div className="shrink-0 px-3 pb-3 md:px-6 md:pb-5">
+      <div className={cn("shrink-0 px-3 pb-3", full && "md:px-6 md:pb-5")}>
         <div className="mx-auto w-full max-w-3xl">
           {pendingIds.length > 0 && (
             <div className="animate-in mb-2 flex items-center gap-2 rounded-2xl border border-accent/30 bg-accent-soft px-3 py-2 pl-4">
@@ -470,10 +523,11 @@ export function ChatView(props: ChatViewProps) {
             hasPending={pendingIds.length > 0}
             files={files}
             board={board}
-            onRemoveBoard={() => setBoard(null)}
             onAddFiles={addFiles}
             onRemoveFile={removeFile}
             dictation={dictation}
+            note={note}
+            visible={visible}
           />
           <p className="mt-2 hidden text-center text-[11.5px] text-subtle-foreground md:block">
             Nothing is saved until you approve it. AI can make mistakes, so check the details.
@@ -498,22 +552,35 @@ function UserBubble({
   text,
   attachments = [],
   board,
+  note,
+  openId,
 }: {
   text: string;
   attachments?: UIMessage["attachments"];
   board?: UIMessage["board"];
+  note?: UIMessage["note"];
+  /** The note or board beside the chat; no need to say that a message was about it. */
+  openId?: string;
 }) {
   const images = attachments.filter((a) => kindOf(a.type) === "image");
   const others = attachments.filter((a) => kindOf(a.type) !== "image");
   return (
     <div className="animate-in flex flex-col items-end gap-1.5">
-      {board && (
-        <BoardChip
-          id={board.id}
-          title={board.title}
-          detail={board.selected ? `${board.count} selected ${board.count === 1 ? "item" : "items"}` : "Whole board"}
-        />
+      {board && board.id !== openId && (
+        <BoardChip id={board.id} title={board.title} detail={board.selected ? itemsLabel(board.count) : "Whole board"} />
       )}
+      {board?.selected && board.id === openId && <SelectionChip icon={Shapes} text={itemsLabel(board.count)} />}
+      {note && note.id !== openId && (
+        <Link
+          href={`/notes/${note.id}`}
+          title="Open the note"
+          className="flex h-9 max-w-72 items-center gap-2 rounded-xl border border-border bg-card px-2.5 text-[13px] font-medium"
+        >
+          <NotebookPen className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{note.title}</span>
+        </Link>
+      )}
+      {note?.selection && <SelectionChip text={note.selection} />}
       {images.length > 0 && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
           {images.map((a) =>
@@ -550,13 +617,41 @@ function UserBubble({
 
 const isRead = (tool: string) => tool.startsWith("list_") || tool.startsWith("read_");
 
+/** "3 selected items". A frame with nothing in it counts no items. */
+const itemsLabel = (count: number) => (count ? `${count} selected ${count === 1 ? "item" : "items"}` : "Selected frame");
+
+/** The highlighted part of a note, or the selected items of a board, that a message is about. */
+function SelectionChip({
+  text,
+  icon: Icon = TextQuote,
+  onRemove,
+}: {
+  text: string;
+  icon?: React.ElementType;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="flex max-w-full items-start gap-2 rounded-xl border border-border bg-card px-2.5 py-2 text-[12.5px] leading-snug text-muted-foreground">
+      <Icon className="mt-px size-3.5 shrink-0" />
+      <span className="line-clamp-2 min-w-0 flex-1 break-words">{text}</span>
+      {onRemove && (
+        <button onClick={onRemove} aria-label="Don't use the selection" className="rounded-md p-0.5 hover:bg-muted hover:text-foreground">
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** "Checked your tasks", "Read your board", "Checked your tasks and boards"… */
 function readLabel(tools: string[]) {
   if (tools.includes("read_board")) {
     return tools.includes("list_tasks") ? "Read your board and checked your tasks" : "Read your board";
   }
+  if (tools.includes("read_note")) return tools.includes("list_tasks") ? "Read your note and checked your tasks" : "Read your note";
   const parts = [
     tools.includes("list_tasks") && "tasks",
+    tools.includes("list_notes") && "notes",
     tools.includes("list_boards") && "boards",
     tools.includes("list_categories") && "categories",
   ].filter(Boolean);
@@ -564,7 +659,7 @@ function readLabel(tools: string[]) {
 }
 
 /** A Plan board sent with a message; links back to the board. */
-function BoardChip({ id, title, detail, onRemove }: { id: string; title: string; detail: string; onRemove?: () => void }) {
+function BoardChip({ id, title, detail }: { id: string; title: string; detail: string }) {
   return (
     <div className="flex h-11 max-w-72 items-center gap-2.5 rounded-xl border border-border bg-card pr-2 pl-2.5">
       <Shapes className="size-4 shrink-0 text-muted-foreground" />
@@ -572,15 +667,6 @@ function BoardChip({ id, title, detail, onRemove }: { id: string; title: string;
         <p className="truncate text-[13px] font-medium">{title}</p>
         <p className="text-[11px] text-subtle-foreground">{detail}</p>
       </Link>
-      {onRemove && (
-        <button
-          onClick={onRemove}
-          aria-label="Don't send the board"
-          className="rounded-md p-0.5 text-subtle-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </button>
-      )}
     </div>
   );
 }
@@ -613,14 +699,16 @@ function AssistantTurn({
   onDecide,
   onUndo,
   onOpen,
+  openId,
   onAddPlan,
 }: {
   message: UIMessage;
   actions: ActionRow[];
   deciding: Set<string>;
   onDecide: (id: string, d: "approve" | "reject") => void;
-  onUndo: (a: ActionRow) => void;
+  onUndo: (a: ActionRow) => Promise<void>;
   onOpen: (taskId: string) => void;
+  openId?: string;
   onAddPlan?: () => void;
 }) {
   const hasPlan = PLAN_MARK.test(message.text);
@@ -655,6 +743,7 @@ function AssistantTurn({
                 onDecide={onDecide}
                 onUndo={onUndo}
                 onOpen={onOpen}
+                openId={openId}
               />
             ))}
           </div>
@@ -713,6 +802,35 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
+const NOTE_PROMPTS = ["Fix spelling and grammar", "Make it clearer and shorter", "Continue writing", "Turn this into tasks"];
+const SELECTION_PROMPTS = ["Improve this part", "Make this shorter", "Expand on this", "Turn this into a list"];
+const BOARD_PROMPTS = ["Summarize this board", "What's missing here?", "Add ideas to this board", "Tidy this up"];
+const PAGE_PROMPTS = ["Plan my day", "What's on my plate this week?", "What's overdue?"];
+const ITEM_PROMPTS = ["Turn these into tasks", "Add the next steps", "Brainstorm more like these", "Reword these more clearly"];
+
+/** The empty chat beside a page. */
+function BesideWelcome({ intro, prompts, onPick }: { intro: string; prompts: string[]; onPick: (text: string) => void }) {
+  return (
+    <div className="flex flex-col items-center pt-8 text-center">
+      <LogoMark size={36} />
+      <p className="mt-4 max-w-64 text-[14px] leading-relaxed text-muted-foreground">
+        {intro}
+      </p>
+      <div className="mt-5 grid w-full gap-1.5">
+        {prompts.map((p) => (
+          <button
+            key={p}
+            onClick={() => onPick(p)}
+            className="rounded-xl border border-border bg-card px-3.5 py-2.5 text-left text-[13.5px] text-muted-foreground transition-colors hover:border-accent/40 hover:text-foreground"
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Composer({
   value,
   onChange,
@@ -724,10 +842,11 @@ function Composer({
   hasPending,
   files,
   board,
-  onRemoveBoard,
   onAddFiles,
   onRemoveFile,
   dictation,
+  note,
+  visible,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -738,11 +857,12 @@ function Composer({
   onModel: (k: string) => void;
   hasPending: boolean;
   files: PendingFile[];
-  board: PendingBoard | null;
-  onRemoveBoard: () => void;
+  board?: OpenBoard;
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (id: string) => void;
   dictation: ReturnType<typeof useDictation>;
+  note?: OpenNote;
+  visible: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -751,8 +871,8 @@ function Composer({
 
   useEffect(() => {
     // Focus on desktop only, so the phone keyboard doesn't pop up.
-    if (window.matchMedia("(pointer: fine)").matches) ref.current?.focus();
-  }, []);
+    if (visible && window.matchMedia("(pointer: fine)").matches) ref.current?.focus();
+  }, [visible]);
 
   return (
     <div
@@ -773,19 +893,11 @@ function Composer({
         onAddFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      {(files.length > 0 || board) && (
+      {(files.length > 0 || !!board?.items.length || note?.selection) && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
-          {board && (
-            <BoardChip
-              id={board.id}
-              title={board.title}
-              detail={
-                board.items?.length
-                  ? `${board.count ?? board.items.length} selected ${(board.count ?? board.items.length) === 1 ? "item" : "items"}`
-                  : "Whole board"
-              }
-              onRemove={onRemoveBoard}
-            />
+          {note?.selection && <SelectionChip text={note.selection} onRemove={note.onClearSelection} />}
+          {!!board?.items.length && (
+            <SelectionChip icon={Shapes} text={itemsLabel(board.count)} onRemove={board.onClearSelection} />
           )}
           {files.map((f) =>
             f.preview ? (
@@ -830,11 +942,17 @@ function Composer({
             ? "Listening…"
             : hasPending
               ? "Reply, or approve the changes above…"
+              : note
+                ? note.selection
+                  ? "What should change here?"
+                  : "Ask or edit this note…"
               : board
-                ? "Ask about this board…"
+                ? board.items.length
+                  ? "What about these items?"
+                  : "Ask, or say what to change…"
                 : "What do you need to get done?"
         }
-        className="field-sizing-content block max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed placeholder:text-subtle-foreground focus:outline-none"
+        className="field-sizing-content block max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed placeholder:text-subtle-foreground focus-visible:outline-none!"
       />
       <div className="flex items-center gap-1 px-2 pb-2">
         <input

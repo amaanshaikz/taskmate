@@ -55,7 +55,7 @@ export function BoardsList({ boards, setupNeeded }: { boards: BoardSummary[]; se
             body="Make a board to lay out a plan with sticky notes, boxes and arrows."
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3 px-1 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 px-1 @min-[540px]/page:grid-cols-2 @min-[740px]/page:grid-cols-3">
             {boards.map((b) => (
               <BoardCard key={b.id} board={b} />
             ))}

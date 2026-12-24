@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   CircleSlash,
   ExternalLink,
+  FilePlus2,
+  FilePen,
   Loader2,
   Pencil,
   Plus,
@@ -17,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { useTransition } from "react";
 import { cn } from "@/lib/utils";
 import type { ActionRow, DrawingPreview } from "@/lib/types";
 import { BOARD_COLORS, type BoardColor } from "@/lib/board";
@@ -29,6 +32,9 @@ const ICONS: Record<string, React.ElementType> = {
   delete_task: Trash2,
   create_category: Tag,
   draw_on_board: Shapes,
+  edit_board: Shapes,
+  create_note: FilePlus2,
+  edit_note: FilePen,
 };
 
 export function ActionCard({
@@ -37,13 +43,17 @@ export function ActionCard({
   onDecide,
   onUndo,
   onOpen,
+  openId,
 }: {
   action: ActionRow;
   busy: boolean;
   onDecide: (id: string, decision: "approve" | "reject") => void;
-  onUndo: (action: ActionRow) => void;
+  onUndo: (action: ActionRow) => Promise<void>;
   onOpen: (taskId: string) => void;
+  /** The note or board already on screen beside the chat, so there's no need to link to it. */
+  openId?: string;
 }) {
+  const [undoing, startUndo] = useTransition();
   const p = action.preview;
   const Icon = ICONS[action.tool] ?? Pencil;
   const danger = p?.danger;
@@ -111,6 +121,7 @@ export function ActionCard({
           )}
 
           {p.drawing && <DrawingThumb drawing={p.drawing} />}
+          {!p.drawing && p.diff && p.diff.length > 0 && <NoteDiff diff={p.diff} fresh={action.tool === "create_note"} />}
 
           {failed && action.result?.message && (
             <p className="mt-2.5 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[12.5px] text-danger">{action.result.message}</p>
@@ -135,14 +146,22 @@ export function ActionCard({
         </div>
       )}
 
-      {approved && (action.result?.task_id || action.result?.board_id || action.activity_id) && (
+      {approved && (action.result?.task_id || action.result?.board_id || action.result?.note_id || action.activity_id) && (
         <div className="flex items-center justify-end gap-1 border-t border-border px-3 py-1.5">
-          {action.result?.board_id && (
+          {action.result?.board_id && action.result.board_id !== openId && (
             <Link
               href={`/plan/${action.result.board_id}`}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted [&_svg]:size-4"
             >
               <ExternalLink /> Open board
+            </Link>
+          )}
+          {action.result?.note_id && action.result.note_id !== openId && (
+            <Link
+              href={`/notes/${action.result.note_id}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted [&_svg]:size-4"
+            >
+              <ExternalLink /> Open note
             </Link>
           )}
           {action.result?.task_id && action.tool !== "delete_task" && (
@@ -151,8 +170,8 @@ export function ActionCard({
             </Button>
           )}
           {action.activity_id && (
-            <Button variant="ghost" size="sm" onClick={() => onUndo(action)}>
-              <Undo2 /> Undo
+            <Button variant="ghost" size="sm" disabled={undoing} onClick={() => startUndo(() => onUndo(action))}>
+              {undoing ? <Loader2 className="animate-spin" /> : <Undo2 />} Undo
             </Button>
           )}
         </div>
@@ -177,6 +196,39 @@ function StatusPill({ status }: { status: ActionRow["status"] }) {
       {Icon && <Icon className="size-3" />}
       {s.label}
     </span>
+  );
+}
+
+/** What a note loses (red) and gains (green). A new note is shown as plain text. */
+function NoteDiff({ diff, fresh }: { diff: NonNullable<NonNullable<ActionRow["preview"]>["diff"]>; fresh: boolean }) {
+  return (
+    <div className="relative mt-3 max-h-80 overflow-y-auto rounded-xl border border-border bg-background py-1.5 text-[13px] leading-relaxed">
+      {diff.map((l, i) =>
+        l.type === "gap" ? (
+          <p key={i} className="px-3 py-0.5 text-[12px] text-subtle-foreground">
+            {l.text || "⋯"}
+          </p>
+        ) : (
+          <p
+            key={i}
+            className={cn(
+              "flex gap-2 px-3 py-0.5",
+              !fresh && l.type === "add" && "bg-success-soft",
+              !fresh && l.type === "del" && "bg-danger-soft",
+              l.type === "same" && "text-subtle-foreground",
+            )}
+          >
+            {!fresh && (
+              <span className={cn("w-2 shrink-0 select-none", l.type === "add" && "text-success", l.type === "del" && "text-danger")}>
+                {l.type === "add" ? "+" : l.type === "del" ? "−" : ""}
+                <span className="sr-only">{l.type === "add" ? "Added: " : l.type === "del" ? "Removed: " : ""}</span>
+              </span>
+            )}
+            <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{l.text}</span>
+          </p>
+        ),
+      )}
+    </div>
   );
 }
 
@@ -214,6 +266,9 @@ function DrawingThumb({ drawing }: { drawing: DrawingPreview }) {
           const common = { fill, fillOpacity: hex ? 0.55 : 1, stroke: "var(--border-strong)", strokeWidth: 2 };
           if (kind === "diamond") {
             return <polygon key={i} points={`${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`} {...common} />;
+          }
+          if (kind === "frame") {
+            return <rect key={i} x={x} y={y} width={w} height={h} rx={16} fill="none" stroke="var(--border-strong)" strokeWidth={2} strokeDasharray="10 8" />;
           }
           if (kind === "circle") return <ellipse key={i} cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} {...common} />;
           if (kind === "text") {

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { BoardContentSchema, sanitize } from "@/lib/board";
+import type { SaveResult } from "@/components/use-autosave";
 
 // Manual board edits (no approval needed, like editing a task by hand).
 // Row-level security keeps every query to the signed-in user's own boards.
@@ -61,11 +62,6 @@ export async function deleteBoardAction(id: string): Promise<{ ok: boolean; erro
   revalidatePath("/plan");
   return { ok: true };
 }
-
-export type SaveResult =
-  | { ok: true; version: number }
-  | { ok: false; conflict: true }
-  | { ok: false; conflict?: false; error: string; gone?: boolean };
 
 /**
  * Saves the board if nobody saved it since `version` (another device, another tab).

@@ -25,9 +25,13 @@ import {
 } from "@/lib/types";
 import type { ToolSpec } from "./types";
 import { listBoards, loadBoardOutline } from "./boards";
-import { DRAW_KINDS, drawOnBoard, previewDrawing, type DrawInput } from "./draw";
+import { drawOnBoard, previewDrawing, type DrawInput } from "./draw";
+import { previewEditBoard, runEditBoard, type EditBoardInput } from "./edit-board";
+import { DRAW_KINDS } from "@/lib/board-edit";
 import { BOARD_COLOR_KEYS } from "@/lib/board";
-import { logDrawing } from "@/lib/board-store";
+import { logBoardEdit, logDrawing } from "@/lib/board-store";
+import { listNotes, logNote } from "@/lib/note-store";
+import { previewCreateNote, previewEditNote, readNote, runCreateNote, runEditNote, type EditNoteInput } from "./notes";
 
 // The actions the AI can take. Defined once; every provider gets the same list.
 // Read tools run right away. Write tools become approval cards first.
@@ -60,6 +64,12 @@ function repeatRule(
   if (repeat === "custom") return { repeat: "weekly" }; // custom with no days falls back to weekly
   return repeat ? { repeat } : null;
 }
+
+const itemRef = z.string().min(1).max(64);
+const place = z
+  .object({ side: z.enum(["right", "left", "above", "below"]), of: itemRef.describe("#id or key of the item to put it beside") })
+  .optional()
+  .describe("Where to put it, only when it matters. Left out, the app finds a sensible free spot.");
 
 const schemas = {
   list_tasks: z.object({
@@ -154,6 +164,87 @@ const schemas = {
       .max(120)
       .optional(),
   }),
+  edit_board: z.object({
+    board: z.string().max(200).optional().describe("The board: its id (from the <board> context or list_boards) or its title"),
+    note: z.string().max(200).optional().describe("For a diagram in a note, instead of board: the note's id or title"),
+    diagram: z.string().max(80).optional().describe("For a diagram in a note: the id in its {{diagram:id}} token"),
+    title: z.string().min(1).max(80).optional().describe("A new name for the board, only when it should change"),
+    update: z
+      .array(
+        z.object({
+          id: itemRef.describe("The item's #id"),
+          text: z.string().max(2000).optional().describe("New text, only when it changes"),
+          color: z.enum(BOARD_COLOR_KEYS).optional(),
+          kind: z.enum(["note", "box", "rounded", "decision", "circle"]).optional().describe("Change what kind of item it is"),
+          frame: z.string().max(64).optional().describe("Move it into this frame (#id, or the key of a new frame), or 'none' to take it out of its frame"),
+          place,
+        }),
+      )
+      .max(200)
+      .optional()
+      .describe("Changes to existing items, with only the fields that change"),
+    add: z
+      .array(
+        z.object({
+          key: z.string().min(1).max(40).describe("A short id you choose (a, b, c…), used by connect, frame and place"),
+          kind: z.enum([...DRAW_KINDS, "frame"]).optional().describe("Same kinds as draw_on_board; frame = a titled area that groups items. Default note."),
+          text: z.string().max(500).optional().describe("Its text (a frame's title). Not used for task cards."),
+          color: z.enum(BOARD_COLOR_KEYS).optional(),
+          task_id: z.string().optional().describe("Task cards only: the task's id from list_tasks"),
+          frame: z.string().max(64).optional().describe("The frame it goes in: #id, or the key of a new frame"),
+          place,
+        }),
+      )
+      .max(60)
+      .optional(),
+    delete: z.array(itemRef).max(200).optional().describe("#ids of items to remove. Their arrows go too; what's inside a deleted frame stays unless it's listed as well."),
+    connect: z
+      .array(z.object({ from: itemRef, to: itemRef, label: z.string().max(60).optional(), dashed: z.boolean().optional() }))
+      .max(120)
+      .optional()
+      .describe("Arrows to add, by #id or key. For an arrow that already exists, this changes its label or style."),
+    disconnect: z.array(z.object({ from: itemRef, to: itemRef })).max(120).optional().describe("Arrows to remove"),
+    tidy: z
+      .boolean()
+      .optional()
+      .describe("Straighten the part that changed. Use it when a step goes in the middle of a flow or one is taken out. On its own, it tidies the whole board."),
+  }),
+  list_notes: z.object({}),
+  read_note: z.object({
+    note: z.string().min(1).max(200).describe("The note's id, or its title (or part of it)"),
+  }),
+  create_note: z.object({
+    title: z.string().min(1).max(120),
+    content: z
+      .string()
+      .min(1)
+      .max(40_000)
+      .describe("The note's body in Markdown. Don't repeat the title as a heading. {{board:<title or id>}} on its own line adds a board's diagram."),
+  }),
+  edit_note: z.object({
+    note: z.string().min(1).max(200).describe("The note's id (from the <note> context or list_notes), or its title"),
+    title: z.string().min(1).max(120).optional().describe("A new title, only when it should change"),
+    edits: z
+      .array(
+        z.object({
+          find: z
+            .string()
+            .min(1)
+            .max(8000)
+            .describe("Text copied exactly from the note, Markdown marks included. It must appear only once: include enough around it."),
+          replace: z.string().max(20_000).describe("What to put in its place (empty to delete it)"),
+        }),
+      )
+      .max(40)
+      .optional()
+      .describe("Changes to parts of the note. Prefer this: keep each one as small as makes sense."),
+    append: z.string().max(40_000).optional().describe("Markdown to add at the end"),
+    content: z
+      .string()
+      .max(40_000)
+      .optional()
+      .describe("The whole new body, only when nearly everything changes. Keep the {{diagram:…}} tokens and images the user still wants."),
+  }),
   create_category: z.object({
     name: z.string().min(1).max(40),
     color: z.enum(Object.keys(CATEGORY_COLORS) as [string, ...string[]]).optional(),
@@ -175,11 +266,18 @@ const descriptions: Record<ToolName, string> = {
   complete_task: "Mark a task done (or reopen it). The user approves first.",
   delete_task: "Delete a task and its subtasks. The user approves first. Prefer complete_task for finished work.",
   create_category: "Create a new category. The user approves first.",
+  list_notes: "List the user's notes (documents they write in the app) with their ids, titles and first words.",
+  read_note: "Read one of the user's notes as Markdown, with an outline of each diagram in it.",
+  create_note: "Write a new note (a document) for the user. They see it and approve before it is saved.",
+  edit_note:
+    "Change one of the user's notes: fix or rewrite parts, add to the end, or rename it. The user sees what changes, line by line, and approves first. Make all the changes to one note in a single call.",
   draw_on_board:
-    "Draw on one of the user's Plan boards (or a new one): sticky notes, steps, decisions and task cards, joined by arrows. You give the content and the arrows; the app lays it out neatly in a new frame beside what's already there, and never moves or changes existing items. The user sees a preview and approves first.",
+    "Draw on one of the user's Plan boards (or a new one): sticky notes, steps, decisions and task cards, joined by arrows. You give the content and the arrows; the app lays it out neatly in a new frame beside what's already there. For something new; to change or add to what's there, use edit_board. The user sees a preview and approves first.",
+  edit_board:
+    "Change what's already on a Plan board, or a diagram in a note: reword, recolor, move, connect, delete or add items, change arrows, group items in a frame, tidy up, or rename the board. The user sees every change and approves first. Make all the changes to one board in a single call.",
 };
 
-export const READ_TOOLS = new Set<string>(["list_tasks", "list_categories", "list_boards", "read_board"]);
+export const READ_TOOLS = new Set<string>(["list_tasks", "list_categories", "list_boards", "read_board", "list_notes", "read_note"]);
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const s = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -225,6 +323,18 @@ export async function runReadTool(
     const board = await loadBoardOutline(sb, ref, tz);
     if (!board) return JSON.stringify({ error: `No board matching "${ref}". Use list_boards to see them.` });
     return board.text;
+  }
+  if (name === "list_notes") {
+    const notes = await listNotes(sb);
+    return JSON.stringify({
+      notes: notes.map((n) => ({ id: n.id, title: n.title, starts: n.excerpt.slice(0, 100), edited: formatDue(n.updated_at, tz) })),
+    });
+  }
+  if (name === "read_note") {
+    const ref = (input as z.infer<typeof schemas.read_note>).note;
+    const note = await readNote(sb, ref);
+    if (!note) return JSON.stringify({ error: `No note matching "${ref}". Use list_notes to see them.` });
+    return `<note id="${note.id}">\n${note.text}\n</note>`;
   }
   if (name === "list_categories") {
     const cats = await getCategories(sb);
@@ -305,6 +415,8 @@ export async function buildPreview(
   name: string,
   input: Record<string, unknown>,
   tz: string,
+  /** The note on the user's screen, if any. */
+  openNote?: string,
 ): Promise<ActionPreview> {
   switch (name) {
     case "create_task": {
@@ -385,8 +497,14 @@ export async function buildPreview(
       if (count) lines.push({ label: "Subtasks", to: `${count} will also be deleted` });
       return { verb: "Delete task", title: task.title, lines, danger: true };
     }
+    case "edit_board":
+      return previewEditBoard(sb, input as EditBoardInput, openNote);
     case "draw_on_board":
       return previewDrawing(sb, input as DrawInput);
+    case "create_note":
+      return previewCreateNote(sb, input as z.infer<typeof schemas.create_note>);
+    case "edit_note":
+      return previewEditNote(sb, input as EditNoteInput);
     case "create_category": {
       const a = input as z.infer<typeof schemas.create_category>;
       return {
@@ -413,6 +531,7 @@ export type WriteOutcome = {
   message: string;
   task_id?: string;
   board_id?: string;
+  note_id?: string;
   activityId?: string;
 };
 
@@ -421,6 +540,8 @@ export async function runWriteTool(
   name: string,
   input: Record<string, unknown>,
   tz: string,
+  /** What the user approved, for changes that must match it. */
+  preview?: ActionPreview | null,
 ): Promise<WriteOutcome> {
   switch (name) {
     case "create_task": {
@@ -476,6 +597,31 @@ export async function runWriteTool(
         ok: true,
         message: `Drew "${out.frameTitle}" on the board "${out.boardTitle}" (board id ${out.boardId}).`,
         board_id: out.boardId,
+        activityId,
+      };
+    }
+    case "edit_board": {
+      const out = await runEditBoard(sb, input as EditBoardInput, preview);
+      const activityId = await logBoardEdit(sb, out.record);
+      return {
+        ok: true,
+        message: `Changed "${out.title}".${out.ids ? ` New items: ${out.ids}.` : ""}${out.problem}`,
+        board_id: out.boardId,
+        note_id: out.noteId,
+        activityId,
+      };
+    }
+    case "create_note":
+    case "edit_note": {
+      const out =
+        name === "create_note"
+          ? await runCreateNote(sb, input as z.infer<typeof schemas.create_note>)
+          : await runEditNote(sb, input as EditNoteInput, preview);
+      const activityId = await logNote(sb, out.id, out.record);
+      return {
+        ok: true,
+        message: `${name === "create_note" ? "Wrote" : "Updated"} the note "${out.title}" (note id ${out.id}).`,
+        note_id: out.id,
         activityId,
       };
     }

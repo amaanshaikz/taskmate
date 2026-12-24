@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { isOverdue, sortTasks } from "@/lib/dates";
 import { categoryHex, type Category, type Task } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { AskAI } from "@/components/chat/assistant";
 import { TaskRow } from "@/components/tasks/task-row";
 import { EmptyState } from "@/components/tasks/task-list";
 import { useTaskEditor } from "@/components/tasks/task-editor";
@@ -73,9 +74,9 @@ export function CalendarView({ tasks, categories }: { tasks: Task[]; categories:
   const weekdayNames = days.slice(0, 7).map((d) => format(d, "EEE"));
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
+    <div className="flex h-full flex-col overflow-y-auto @min-[1000px]/page:flex-row @min-[1000px]/page:overflow-hidden">
       {/* Calendar */}
-      <div className="flex min-w-0 flex-1 flex-col px-3 py-5 md:px-6 md:py-8 xl:overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col px-3 py-5 md:px-6 md:py-8 @min-[1000px]/page:overflow-y-auto">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-[22px] font-semibold tracking-tight md:text-[26px]">{title}</h1>
           <div className="inline-flex rounded-xl border border-border bg-muted/60 p-0.5">
@@ -103,6 +104,7 @@ export function CalendarView({ tasks, categories }: { tasks: Task[]; categories:
               <ChevronRight />
             </Button>
           </div>
+          <AskAI title="Open the assistant beside this page" />
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
@@ -197,7 +199,7 @@ export function CalendarView({ tasks, categories }: { tasks: Task[]; categories:
       </div>
 
       {/* Selected day */}
-      <aside className="mx-auto w-full max-w-3xl shrink-0 border-border px-2 pb-8 md:px-5 xl:mx-0 xl:w-[320px] xl:max-w-none xl:overflow-y-auto xl:border-l xl:bg-sidebar xl:px-3 xl:py-8">
+      <aside className="mx-auto w-full max-w-3xl shrink-0 border-border px-2 pb-8 md:px-5 @min-[1000px]/page:mx-0 @min-[1000px]/page:w-[320px] @min-[1000px]/page:max-w-none @min-[1000px]/page:overflow-y-auto @min-[1000px]/page:border-l @min-[1000px]/page:bg-sidebar @min-[1000px]/page:px-3 @min-[1000px]/page:py-8">
         <div className="mb-3 flex items-center justify-between px-3">
           <div>
             <p className="text-[12px] font-semibold tracking-wide text-subtle-foreground uppercase">
