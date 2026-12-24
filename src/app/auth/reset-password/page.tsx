@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LogoMark } from "@/components/logo-mark";
@@ -7,7 +8,15 @@ import { ResetForm } from "./reset-form";
 export const metadata: Metadata = { title: "Set a new password" };
 
 // The reset email's link signs the person in through /auth/callback, then lands here.
-export default async function ResetPasswordPage() {
+export default function ResetPasswordPage() {
+  return (
+    <Suspense>
+      <ResetPassword />
+    </Suspense>
+  );
+}
+
+async function ResetPassword() {
   const supabase = await createClient();
   const {
     data: { user },
